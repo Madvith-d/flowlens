@@ -72,13 +72,16 @@ def test_upgrade1_full_walkthrough(auth_client):
     overview_body = overview.json()
     assert overview_body["project"]["name"] == "Sample Project"
     assert overview_body["project"]["provider"] == "upload"
-    # 7 Python files, 2 classes; dependency edges exclude CONTAINS.
-    assert overview_body["summary"]["files"] == 7
-    assert overview_body["summary"]["classes"] == 2
+    # 15 Python files, 6 classes; dependency edges exclude CONTAINS.
+    assert overview_body["summary"]["files"] == 15
+    assert overview_body["summary"]["classes"] == 6
     assert overview_body["summary"]["dependencies"] > 0
     assert set(overview_body["dependency_breakdown"]) >= {"CALLS", "IMPORTS", "INHERITS"}
+    assert overview_body["dependency_breakdown"]["INHERITS"] >= 3
     assert overview_body["resolution"]["resolved"] > 0
     assert set(overview_body["resolution"]) == {"resolved", "unresolved", "ambiguous"}
+    # Dynamic dispatch in app/utils.py stays visible as unresolved, never guessed.
+    assert overview_body["resolution"]["unresolved"] >= 1
     hotspots = overview_body["hotspots"]
     assert 1 <= len(hotspots) <= 10
     degrees = [item["total_degree"] for item in hotspots]
@@ -86,17 +89,23 @@ def test_upgrade1_full_walkthrough(auth_client):
     for hotspot in hotspots:
         assert hotspot["total_degree"] == hotspot["in_degree"] + hotspot["out_degree"]
         assert hotspot["file_path"]
-    assert overview_body["diagnostics"]["syntax_errors"] == 0
+    # app/broken.py is a deliberate syntax error; it must be reported, not hidden.
+    assert overview_body["diagnostics"]["syntax_errors"] == 1
 
     # ---- 5: module-level graph shows the broad structure, not every function.
     module_graph = get_graph(auth_client, analysis_id, view="module")
     module_names = node_map(module_graph)
     assert {
+        "app.api",
         "app.cart",
-        "app.orders",
+        "app.cycle_a",
+        "app.cycle_b",
         "app.main",
+        "app.models",
+        "app.orders",
         "app.pricing",
         "app.service",
+        "app.validators",
     } <= set(module_names)
 
     # ---- 6: drill into the app.service module (class view).
@@ -119,6 +128,30 @@ def test_upgrade1_full_walkthrough(auth_client):
     assert "app.service:Service.authenticate" in function_names
     assert function_graph["scope"]["qualified_name"] == "app.service:Service"
 
+    # ---- 7b: cross-module inheritance — app.validators drills into a class
+    # whose base (app.models:OrderRecord) is served as external context.
+    validators_module = module_names["app.validators"]
+    validators_graph = get_graph(
+        auth_client, analysis_id, view="class", focus_node_id=validators_module["id"]
+    )
+    validator_names = node_map(validators_graph)
+    assert {
+        "app.validators",
+        "app.validators:Validator",
+        "app.validators:CartValidator",
+        "app.validators:OrderValidator",
+    } <= set(validator_names)
+    assert "app.models:OrderRecord" in validator_names
+
+    order_validator = validator_names["app.validators:OrderValidator"]
+    validator_fn_graph = get_graph(
+        auth_client, analysis_id, view="function", focus_node_id=order_validator["id"]
+    )
+    validator_fn_names = node_map(validator_fn_graph)
+    assert "app.validators:OrderValidator.is_paid" in validator_fn_names
+    # The inherited to_dict() from the cross-module base is the called dependency.
+    assert "app.models:OrderRecord.to_dict" in validator_fn_names
+
     # ---- 8: impact analysis upstream of the cart hotspot.
     full_function_graph = get_graph(auth_client, analysis_id, view="function")
     calculate_total_id = node_map(full_function_graph)["app.cart:calculate_total"]["id"]
@@ -128,7 +161,7 @@ def test_upgrade1_full_walkthrough(auth_client):
         json={
             "target_ids": [calculate_total_id],
             "direction": "upstream",
-            "max_depth": 3,
+            "max_depth": 5,
         },
         headers=HEADERS,
     )
@@ -140,6 +173,9 @@ def test_upgrade1_full_walkthrough(auth_client):
     assert impacted["app.orders:checkout"]["min_hops"] == 1
     assert impacted["app.orders:submit_order"]["direct"] is False
     assert impacted["app.orders:submit_order"]["min_hops"] == 2
+    # The fixture's full chain: main → handle_order → submit_order → checkout.
+    assert impacted["app.api:handle_order"]["min_hops"] == 3
+    assert impacted["app.main:main"]["min_hops"] == 4
 
     # Complete path steps: connected sequence, real evidence, no raw edges only.
     submit_order = impacted["app.orders:submit_order"]

@@ -478,7 +478,10 @@ overview → module graph → scoped class graph → scoped function graph →
 upstream impact with step verification → source evidence at the exact
 step line → Markdown report — every value from stored analysis data.
 The sample fixture (`sample-project/app/`) exercises cross-module calls,
-module-alias calls, a class hierarchy, and a nested function.
+module-alias calls, a class hierarchy, a nested function, cross-module
+inheritance with inherited-method calls, a deliberate import cycle, a
+deliberate syntax error, and a dynamic dispatch that stays visible as an
+unresolved reference.
 
 **Final validation results (actual runs):**
 
