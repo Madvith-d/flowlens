@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ImpactPathDetails } from "@/features/impact/components/impact-path-details";
+import { ImpactPathDetails, type SourceEvidenceRequest } from "@/features/impact/components/impact-path-details";
 import { ImpactResults } from "@/features/impact/components/impact-results";
+import { ImpactSummary } from "@/features/impact/components/impact-summary";
 import { RiskScoreCard } from "@/features/impact/components/risk-score-card";
 import {
   IMPACT_DEFAULT_DEPTH,
@@ -40,6 +41,7 @@ export function ImpactPanel({
   onSelectNode,
   onSelectEdge,
   onHighlightChange,
+  onSelectSource,
 }: {
   analysisId: string;
   /** Currently selected graph node — the primary way to add a target. */
@@ -52,6 +54,8 @@ export function ImpactPanel({
   onSelectEdge: (edgeId: string) => void;
   /** Publishes impact highlighting for the canvas/list view. */
   onHighlightChange: (highlight: ImpactHighlight | null) => void;
+  /** Opens the source evidence drawer for a path step location (Phase 5). */
+  onSelectSource?: (evidence: SourceEvidenceRequest) => void;
 }) {
   const [targets, setTargets] = React.useState<{ id: string; qualified_name: string }[]>([]);
   const [direction, setDirection] = React.useState<ImpactDirection>("both");
@@ -354,7 +358,15 @@ export function ImpactPanel({
               </Alert>
             ) : null}
 
-            <RiskScoreCard risk={result.risk} targetLabel={targetLabel} />
+            {/* Plain-English summary before the detailed table (Phase 3). */}
+            <ImpactSummary result={result} />
+
+            <RiskScoreCard
+              risk={result.risk}
+              targetLabel={targetLabel}
+              directCount={directCount}
+              indirectCount={indirectCount}
+            />
 
             <ImpactResults result={result} focusNodeId={focusNodeId} onSelectImpacted={selectImpacted} />
 
@@ -364,9 +376,12 @@ export function ImpactPanel({
                 focusNodeId={focusNode.node_id}
                 paths={focusNode.paths ?? []}
                 targetNodeIds={result.targets.map((target) => target.node_id)}
+                direction={result.direction}
                 edgeById={edgeById}
                 nodeById={nodeById}
+                onSelectNode={onSelectNode}
                 onSelectEdge={onSelectEdge}
+                onSelectSource={onSelectSource}
               />
             ) : null}
 

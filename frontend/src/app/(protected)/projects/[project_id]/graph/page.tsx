@@ -41,6 +41,14 @@ function ProjectGraphPageContent() {
   const projectId = params.project_id;
   const searchParams = useSearchParams();
   const analysisParam = searchParams.get("analysis");
+  // Deep-link scope/selection parameters (e.g. hotspot navigation from the
+  // overview): `?view=` sets the starting level, `?node=` selects a symbol.
+  const viewParam = searchParams.get("view");
+  const nodeParam = searchParams.get("node");
+  const initialView =
+    viewParam === "module" || viewParam === "class" || viewParam === "function"
+      ? viewParam
+      : undefined;
 
   const project = useAsync(() => getProject(projectId), [projectId]);
 
@@ -115,6 +123,12 @@ function ProjectGraphPageContent() {
   }
 
   return (
-    <GraphWorkspace projectId={projectId} analysisId={analysisId} projectName={projectData.name} />
+    <GraphWorkspace
+      projectId={projectId}
+      analysisId={analysisId}
+      projectName={projectData.name}
+      initialView={initialView}
+      initialSelectedNodeId={nodeParam}
+    />
   );
 }

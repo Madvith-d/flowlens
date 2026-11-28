@@ -138,13 +138,39 @@ class AnalysisGraphService:
         node_kinds: list[str],
         edge_kinds: list[str],
         limit: int,
+        focus_node_id: str | None = None,
     ) -> dict:
+        """Bounded graph view, optionally scoped to one focus symbol.
+
+        Without ``focus_node_id`` the response is exactly the historical
+        full-view graph (backward compatible). With a focus, the served nodes
+        are the view-collapsed representatives of the focus symbol and its
+        lexical descendants, plus their direct dependency partners as
+        context — relationships outside the scope stay visible only through
+        those partner edges and are never silently dropped or invented.
+        """
         run = self._owned_run(user, analysis_id)
         self._validate_filters(view, node_kinds, edge_kinds)
         symbols = self._symbols.list_for_analysis(run.id)
+        by_id = {symbol.id: symbol for symbol in symbols}
+        focus_symbol = None
+        if focus_node_id is not None:
+            focus_symbol = by_id.get(focus_node_id)
+            if focus_symbol is None:
+                raise NODE_NOT_FOUND
         stored = self._stored_edges(run.id)
         return self._build_response(
-            run, symbols, stored, view, node_kinds, edge_kinds, limit, seeds=None, direction="both", depth=1
+            run,
+            symbols,
+            stored,
+            view,
+            node_kinds,
+            edge_kinds,
+            limit,
+            seeds=None,
+            direction="both",
+            depth=1,
+            focus_symbol=focus_symbol,
         )
 
     def node(self, user: User, analysis_id: str, node_id: str) -> dict:
@@ -263,10 +289,23 @@ class AnalysisGraphService:
         direction: str,
         depth: int,
         truncated: bool = False,
+        focus_symbol: Symbol | None = None,
     ) -> dict:
         symbols_by_id = {symbol.id: symbol for symbol in symbols}
         module_ids = self._module_ids(symbols)
         view_of = {symbol.id: self._representative(symbol, symbols_by_id, view, module_ids) for symbol in symbols}
+
+        # All view-collapsed dependency edges first (independent of the served
+        # node selection, so scoped queries can discover external partners).
+        collapsed_all: dict[tuple[str, str, str], dict] = {}
+        for edge in stored:
+            if edge_kinds and edge.kind not in edge_kinds:
+                continue
+            source_rep = view_of.get(edge.source_id)
+            target_rep = view_of.get(edge.target_id)
+            if source_rep is None or target_rep is None or source_rep.id == target_rep.id:
+                continue
+            self._merge_edge(collapsed_all, (source_rep.id, target_rep.id, edge.kind), edge)
 
         # Collect representative nodes deterministically.
         reps: dict[str, Symbol] = {}
@@ -275,32 +314,52 @@ class AnalysisGraphService:
             if node_kinds and representative.kind not in node_kinds:
                 continue
             reps[representative.id] = representative
-        ordered_reps = sorted(
-            reps.values(),
-            key=lambda s: (s.file_path, s.start_line, s.start_column, s.qualified_name, s.id),
-        )
-        total_nodes = len(ordered_reps)
-        if seeds is None and limit < total_nodes:
-            truncated = True
-            ordered_reps = ordered_reps[:limit]
-        elif seeds is not None and limit < total_nodes:
-            truncated = True
-            keep = {s.id for s in ordered_reps[:limit]}
-            ordered_reps = [s for s in ordered_reps if s.id in keep]
+        order_key = lambda s: (s.file_path, s.start_line, s.start_column, s.qualified_name, s.id)
+
+        if focus_symbol is None:
+            ordered_reps = sorted(reps.values(), key=order_key)
+            total_nodes = len(ordered_reps)
+            if seeds is None and limit < total_nodes:
+                truncated = True
+                ordered_reps = ordered_reps[:limit]
+            elif seeds is not None and limit < total_nodes:
+                truncated = True
+                keep = {s.id for s in ordered_reps[:limit]}
+                ordered_reps = [s for s in ordered_reps if s.id in keep]
+        else:
+            # Scoped navigation: the focus symbol, its lexical descendants
+            # (collapsed for the view), plus direct external dependency
+            # partners as explicit context. Scoped nodes are always served
+            # before partners when the limit truncates.
+            scoped_symbol_ids = self._descendant_ids(symbols, focus_symbol.id) | {focus_symbol.id}
+            scoped_rep_ids = {
+                view_of[symbol_id].id
+                for symbol_id in scoped_symbol_ids
+                if view_of[symbol_id].id in reps
+            }
+            partner_ids: set[str] = set()
+            for (source_id, target_id, _kind) in collapsed_all:
+                if source_id in scoped_rep_ids and target_id not in scoped_rep_ids:
+                    partner_ids.add(target_id)
+                elif target_id in scoped_rep_ids and source_id not in scoped_rep_ids:
+                    partner_ids.add(source_id)
+            partner_ids &= set(reps)  # respect the node-kind filter
+            partner_ids -= scoped_rep_ids
+            scoped_reps = sorted((reps[i] for i in scoped_rep_ids), key=order_key)
+            partner_reps = sorted((reps[i] for i in partner_ids), key=order_key)
+            total_nodes = len(scoped_reps) + len(partner_reps)
+            ordered_reps = scoped_reps + partner_reps
+            if limit < total_nodes:
+                truncated = True
+                ordered_reps = ordered_reps[:limit]
         served_ids = {symbol.id for symbol in ordered_reps}
 
-        # View-collapsed edges (dependency kinds + derived CONTAINS).
-        collapsed: dict[tuple[str, str, str], dict] = {}
-        for edge in stored:
-            if edge_kinds and edge.kind not in edge_kinds:
-                continue
-            source_rep = view_of.get(edge.source_id)
-            target_rep = view_of.get(edge.target_id)
-            if source_rep is None or target_rep is None or source_rep.id == target_rep.id:
-                continue
-            if source_rep.id not in served_ids or target_rep.id not in served_ids:
-                continue
-            self._merge_edge(collapsed, (source_rep.id, target_rep.id, edge.kind), edge)
+        # Served edges: the collapsed pairs with both endpoints served.
+        collapsed: dict[tuple[str, str, str], dict] = {
+            key: entry
+            for key, entry in collapsed_all.items()
+            if key[0] in served_ids and key[1] in served_ids
+        }
         if not edge_kinds or "CONTAINS" in edge_kinds:
             for symbol in symbols:
                 if not symbol.parent_id or symbol.id not in served_ids:
@@ -362,6 +421,13 @@ class AnalysisGraphService:
             "total_edges": total_edges,
             "unresolved_count": run.unresolved_reference_count + run.ambiguous_reference_count,
         }
+        if focus_symbol is not None:
+            response["scope"] = {
+                "focus_node_id": focus_symbol.id,
+                "qualified_name": focus_symbol.qualified_name,
+                "kind": focus_symbol.kind,
+                "file_path": focus_symbol.file_path,
+            }
         if seeds is not None:
             response["query"] = {
                 "node_id": next(iter(seeds)) if seeds else None,
@@ -369,6 +435,23 @@ class AnalysisGraphService:
                 "depth": depth,
             }
         return response
+
+    @staticmethod
+    def _descendant_ids(symbols: list[Symbol], focus_id: str) -> set[str]:
+        """All lexical descendant symbol IDs of the focus (parent_id tree)."""
+        children: dict[str, list[str]] = {}
+        for symbol in symbols:
+            if symbol.parent_id:
+                children.setdefault(symbol.parent_id, []).append(symbol.id)
+        result: set[str] = set()
+        frontier = [focus_id]
+        while frontier:
+            current = frontier.pop()
+            for child in children.get(current, ()):
+                if child not in result:
+                    result.add(child)
+                    frontier.append(child)
+        return result
 
     @staticmethod
     def _module_ids(symbols: list[Symbol]) -> dict[str, str]:

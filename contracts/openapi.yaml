@@ -544,6 +544,17 @@ paths:
             type: integer
             default: 500
             maximum: 2000
+        - in: query
+          name: focus_node_id
+          description: |
+            Optional scope. When present, the response serves the focus symbol
+            and its lexical descendants at the requested view level, plus
+            their direct dependency partners as context; `scope` identifies
+            the focus. Without it the full view graph is returned
+            (backward compatible).
+          schema:
+            type: string
+            maxLength: 64
       responses:
         "200":
           description: Graph payload
@@ -779,6 +790,91 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  # ---------------------------------------------------------------- overview
+  /api/v1/analyses/{analysis_id}/overview:
+    get:
+      tags: [overview]
+      summary: Structured overview of a completed analysis
+      operationId: getAnalysisOverview
+      description: |
+        Repository statistics, dependency-kind breakdown, exact resolution
+        counters, bounded connectivity hotspots, cross-module counts, and
+        diagnostics — all computed from stored analysis records. Highly
+        connected symbols are potential change-impact hotspots, not
+        necessarily defective code. Answers 409 `ANALYSIS_NOT_READY` while
+        the analysis is incomplete.
+      parameters:
+        - $ref: "#/components/parameters/PathAnalysisId"
+      responses:
+        "200":
+          description: Analysis overview payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalysisOverview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  # ----------------------------------------------------------------- source
+  /api/v1/analyses/{analysis_id}/source:
+    get:
+      tags: [source]
+      summary: Bounded source preview from the analyzed snapshot
+      operationId: getSourcePreview
+      description: |
+        Read-only source evidence from the stored snapshot. Ownership is
+        enforced, the analysis must be complete, and only file paths the
+        analysis itself catalogued are accepted (snapshot-relative, exact
+        match). Absolute paths and `..` traversal are rejected; resolved
+        storage paths never appear in responses. At most 200 lines are
+        returned per request. The source is only ever read — never executed.
+      parameters:
+        - $ref: "#/components/parameters/PathAnalysisId"
+        - in: query
+          name: file_path
+          required: true
+          schema:
+            type: string
+            maxLength: 1024
+          description: Snapshot-relative path of a catalogued Python file.
+        - in: query
+          name: start_line
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - in: query
+          name: end_line
+          schema:
+            type: integer
+            minimum: 1
+          description: Defaults to `start_line + 199`, clamped to the file.
+        - in: query
+          name: highlight_line
+          schema:
+            type: integer
+            minimum: 1
+          description: Optional line echoed in `highlight_lines` when inside the returned range.
+      responses:
+        "200":
+          description: Source preview lines
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourcePreview"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
 components:
   parameters:
     Page:
@@ -895,7 +991,8 @@ components:
         REPOSITORY_ACCESS_DENIED, GITHUB_APP_NOT_CONFIGURED, RATE_LIMITED, UPLOAD_INVALID,
         UPLOAD_TOO_LARGE, PROJECT_NOT_FOUND, SNAPSHOT_NOT_FOUND,
         ANALYSIS_NOT_FOUND, ANALYSIS_NOT_READY, DIFF_INVALID,
-        COVERAGE_INVALID, NOT_FOUND, FORBIDDEN, CONFLICT, INTERNAL_ERROR.
+        COVERAGE_INVALID, SOURCE_FILE_NOT_FOUND, NOT_FOUND, FORBIDDEN,
+        CONFLICT, INTERNAL_ERROR.
       enum:
         - VALIDATION_ERROR
         - AUTH_REQUIRED
@@ -914,6 +1011,7 @@ components:
         - ANALYSIS_NOT_READY
         - DIFF_INVALID
         - COVERAGE_INVALID
+        - SOURCE_FILE_NOT_FOUND
         - NOT_FOUND
         - FORBIDDEN
         - CONFLICT
@@ -1199,6 +1297,9 @@ components:
       properties:
         syntax_errors:
           type: integer
+        resolved_references:
+          type: integer
+          description: Exact resolver occurrence count (authoritative, never edge-derived).
         unresolved_references:
           type: integer
         ambiguous_references:
@@ -1213,6 +1314,133 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Symbol"
+    AnalysisOverview:
+      type: object
+      description: |
+        Structured summary of one completed analysis. Every value is computed
+        from stored records; `dependencies` counts real dependency edges only
+        (structural CONTAINS is never counted), and `resolution` carries the
+        exact resolver occurrence counters.
+      required: [analysis_id, project, summary, dependency_breakdown, resolution, hotspots, top_modules, diagnostics]
+      properties:
+        analysis_id:
+          $ref: "#/components/schemas/ObjectId"
+        project:
+          type: object
+          required: [name, provider]
+          properties:
+            name:
+              type: string
+            provider:
+              $ref: "#/components/schemas/SourceProvider"
+            repository:
+              type: string
+              nullable: true
+              description: GitHub `owner/repository` for GitHub imports, null for uploads.
+            ref:
+              type: string
+              nullable: true
+            commit_sha:
+              type: string
+              nullable: true
+        summary:
+          type: object
+          required: [files, modules, classes, functions, methods, dependencies]
+          properties:
+            files:
+              type: integer
+              description: Analyzed Python files.
+            modules:
+              type: integer
+            classes:
+              type: integer
+            functions:
+              type: integer
+            methods:
+              type: integer
+            dependencies:
+              type: integer
+              description: Unique dependency edges (CALLS/IMPORTS/INHERITS/REFERENCES).
+        dependency_breakdown:
+          type: object
+          required: [CALLS, IMPORTS, INHERITS, REFERENCES]
+          properties:
+            CALLS:
+              type: integer
+            IMPORTS:
+              type: integer
+            INHERITS:
+              type: integer
+            REFERENCES:
+              type: integer
+        resolution:
+          type: object
+          description: Exact resolver occurrence counters.
+          required: [resolved, unresolved, ambiguous]
+          properties:
+            resolved:
+              type: integer
+            unresolved:
+              type: integer
+            ambiguous:
+              type: integer
+        hotspots:
+          type: array
+          description: |
+            Top connectivity symbols (bounded to 10). Highly connected symbols
+            are potential change-impact hotspots, not necessarily defective code.
+          items:
+            $ref: "#/components/schemas/OverviewHotspot"
+        top_modules:
+          type: array
+          description: Modules ranked by cross-module dependency relationships (bounded to 10).
+          items:
+            $ref: "#/components/schemas/OverviewModule"
+        diagnostics:
+          type: object
+          required: [syntax_errors, warnings]
+          properties:
+            syntax_errors:
+              type: integer
+            warnings:
+              type: integer
+    OverviewHotspot:
+      type: object
+      required: [node_id, qualified_name, file_path, kind, in_degree, out_degree, total_degree]
+      properties:
+        node_id:
+          type: string
+        qualified_name:
+          type: string
+        file_path:
+          type: string
+        kind:
+          $ref: "#/components/schemas/NodeKind"
+        in_degree:
+          type: integer
+          description: Incoming dependency connections.
+        out_degree:
+          type: integer
+          description: Outgoing dependency connections.
+        total_degree:
+          type: integer
+    OverviewModule:
+      type: object
+      description: Cross-module dependency counts of one module (internal relationships excluded).
+      required: [node_id, qualified_name, file_path, incoming, outgoing, total]
+      properties:
+        node_id:
+          type: string
+        qualified_name:
+          type: string
+        file_path:
+          type: string
+        incoming:
+          type: integer
+        outgoing:
+          type: integer
+        total:
+          type: integer
         pagination:
           $ref: "#/components/schemas/Pagination"
 
@@ -1336,6 +1564,19 @@ components:
         unresolved_count:
           type: integer
           description: Unresolved/ambiguous references recorded in diagnostics, shown in the UI
+        scope:
+          type: object
+          description: Present only when the request scoped the graph with `focus_node_id`.
+          required: [focus_node_id, qualified_name, kind, file_path]
+          properties:
+            focus_node_id:
+              type: string
+            qualified_name:
+              type: string
+            kind:
+              $ref: "#/components/schemas/NodeKind"
+            file_path:
+              type: string
 
     # ------------------------------------------------------------------ impact
     ImpactRequest:
@@ -1373,7 +1614,12 @@ components:
           type: integer
         paths:
           type: array
-          description: Representative shortest paths; each is a valid ordered sequence of edge IDs
+          description: |
+            Representative shortest paths. `edges` is the ordered edge-ID
+            sequence the graph canvas highlights (backward compatible);
+            `steps` carries the complete evidence of each hop, resolved from
+            the stored representative edge, so a path stays readable even
+            when none of its edges are loaded client-side.
           items:
             type: object
             required: [edges]
@@ -1384,12 +1630,53 @@ components:
                 items:
                   type: string
                   description: Edge ID
+              steps:
+                type: array
+                description: Same length and order as `edges`; each step's target is the next step's source.
+                items:
+                  $ref: "#/components/schemas/ImpactPathStep"
         attributed_to:
           type: array
           minItems: 1
           items:
             type: string
           description: Target IDs that contributed to this impact
+    ImpactPathStep:
+      type: object
+      description: |
+        One complete hop of an impact path, built from the stored
+        representative dependency edge and symbol records. Missing evidence
+        stays null — it is never invented.
+      required: [source_id, source_name, target_id, target_name]
+      properties:
+        source_id:
+          type: string
+        source_name:
+          type: string
+        target_id:
+          type: string
+        target_name:
+          type: string
+        kind:
+          $ref: "#/components/schemas/EdgeKind"
+        file_path:
+          type: string
+          nullable: true
+        line:
+          type: integer
+          nullable: true
+        column:
+          type: integer
+          nullable: true
+        expression:
+          type: string
+          nullable: true
+        confidence:
+          type: string
+          nullable: true
+        resolver:
+          type: string
+          nullable: true
     RiskScore:
       type: object
       required: [score, version, coverage_included, factors]
@@ -1566,3 +1853,35 @@ components:
         filename:
           type: string
           description: Download filename for the report
+    SourcePreview:
+      type: object
+      description: |
+        Bounded, read-only source preview from the stored snapshot. Paths are
+        snapshot-relative; server-side storage paths never appear here.
+      required: [analysis_id, file_path, start_line, end_line, total_lines, highlight_lines, lines]
+      properties:
+        analysis_id:
+          $ref: "#/components/schemas/ObjectId"
+        file_path:
+          type: string
+        start_line:
+          type: integer
+        end_line:
+          type: integer
+        total_lines:
+          type: integer
+        highlight_lines:
+          type: array
+          items:
+            type: integer
+        lines:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [line_number, content]
+            properties:
+              line_number:
+                type: integer
+              content:
+                type: string

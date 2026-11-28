@@ -16,9 +16,9 @@ import type { EdgeKind, GraphView, NodeKind } from "@/types/api";
 const NODE_KIND_OPTIONS: ReadonlyArray<NodeKind> = ["module", "class", "function", "method"];
 const EDGE_KIND_OPTIONS: ReadonlyArray<EdgeKind> = ["CALLS", "IMPORTS", "INHERITS", "REFERENCES", "CONTAINS"];
 const VIEW_OPTIONS: ReadonlyArray<{ value: GraphView; label: string; description: string }> = [
-  { value: "module", label: "File / module", description: "Module-level nodes" },
+  { value: "module", label: "File / module", description: "Module-level nodes (default starting level)" },
   { value: "class", label: "Class", description: "Classes and their relations" },
-  { value: "function", label: "Function / method", description: "Functions and methods (contract default)" },
+  { value: "function", label: "Function / method", description: "Functions, methods, and their relations" },
 ];
 const LIMIT_OPTIONS = [100, 500, 1000, 2000] as const;
 
@@ -27,10 +27,14 @@ export interface GraphFilterState {
   nodeKinds: readonly NodeKind[];
   edgeKinds: readonly EdgeKind[];
   limit: number;
+  /** Optional scope (Upgrade 1): focus symbol of a scoped graph request. */
+  focusNodeId?: string | null;
 }
 
 export const DEFAULT_GRAPH_FILTERS: GraphFilterState = {
-  view: "function",
+  // Module-first (Upgrade 1, Phase 2): users start at the broad repository
+  // structure and drill into modules and classes from there.
+  view: "module",
   nodeKinds: [],
   edgeKinds: [],
   limit: 500,

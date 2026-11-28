@@ -1,7 +1,7 @@
 # FlowLens Architecture
 
-**Status:** outline — completed on `feature/madvith-backend-core` (backend sections)
-and `feature/sameeksha-frontend-app` (frontend sections).
+**Status:** MVP phases complete; Upgrade 1 — Explainable Analysis complete
+(all work on `main`).
 
 ## Overview
 
@@ -43,9 +43,56 @@ changes must be made there first, coordinated between contributors.
 - `src/app/` — Next.js App Router pages/layouts.
 - `src/components/` — shared UI components.
 - `src/features/` — feature modules (auth, projects, github, graph, impact,
-  diff, coverage, reports).
+  diff, coverage, reports, overview, source-evidence).
 - `src/lib/` — API client, utilities.
 - `src/types/` — TypeScript types generated from `contracts/openapi.yaml`.
+
+## Upgrade 1 — Explainable Analysis (implemented on `main`)
+
+Four additions make the stored analysis results interpretable without
+changing the analysis algorithms:
+
+- **Repository Overview** (`services/analysis/overview.py`,
+  `GET /analyses/{id}/overview`). A deterministic summary computed from
+  stored analysis data: file/module/class/function/method counts, unique
+  dependency edges per kind (never `CONTAINS`), reference resolution
+  counters from the run's authoritative resolver records (a persisted
+  `resolved_reference_count` was added — migration `a9c4d1e2b3f5` —
+  because only unresolved/ambiguous were previously stored), top-10
+  dependency hotspots by degree, top modules by cross-module dependency
+  count, and diagnostics. Ownership and completion are enforced; empty
+  repositories return zeroes, not errors.
+- **Scoped graph navigation** (`graph.py`, `focus_node_id` on
+  `GET /analyses/{id}/graph`). The scoped response serves the focus
+  symbol, its lexical descendants at the requested view level, and direct
+  external dependency partners as context, plus a `scope` block
+  identifying the focus. Without the parameter the historical full-view
+  response is unchanged. The frontend defaults to the module view and
+  navigates Repository → module → class → function with breadcrumbs and a
+  back action.
+- **Complete impact path steps** (`impact.py`). Paths keep their `edges`
+  ID array (used for graph highlighting) and gain a `steps` array with
+  per-hop symbol ids/names, relationship kind, and the representative
+  edge's stored evidence (file, line, column, expression, confidence,
+  resolver). Steps come from the same representative edge the traversal
+  chose — evidence is never reconstructed from node names, and upstream
+  paths run impacted→target while downstream run target→impacted. The
+  frontend renders paths step-by-step independently of the visible graph,
+  with an honest fallback for legacy responses.
+- **Source preview** (`services/analysis/source.py`,
+  `GET /analyses/{id}/source`). A bounded (≤200 lines) read-only preview
+  from the stored snapshot: ownership and completion enforced, only
+  catalogued snapshot paths, absolute/`..`/backslash paths and symlink
+  escapes rejected via realpath containment, snapshot-relative paths only
+  (server paths never leak). The frontend drawer opens from graph
+  relationships, edge evidence, and impact path steps; when GitHub
+  provenance exists it links to the exact file/line at the analyzed commit
+  SHA (never the mutable default branch).
+
+Frontend feature modules: `features/overview/` (analysis overview page —
+the default destination after an analysis completes) and
+`features/source-evidence/` (service, drawer, read-only Python viewer with
+a lightweight highlighter — no code-editor dependency).
 
 ## Data flow
 

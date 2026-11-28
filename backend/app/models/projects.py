@@ -75,6 +75,7 @@ class AnalysisRun(Base, TimestampMixin):
     edge_count: Mapped[int] = mapped_column(nullable=False, default=0)
     # Exact resolver counters (occurrences, not diagnostic rows) powering the
     # diagnostics summary; rows are capped by settings.
+    resolved_reference_count: Mapped[int] = mapped_column(nullable=False, default=0)
     unresolved_reference_count: Mapped[int] = mapped_column(nullable=False, default=0)
     ambiguous_reference_count: Mapped[int] = mapped_column(nullable=False, default=0)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)

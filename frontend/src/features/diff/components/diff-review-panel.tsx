@@ -345,6 +345,8 @@ export function CombinedImpactCard({ impact }: { impact: ImpactResult }) {
             ? "the changed symbol"
             : `the ${impact.targets.length} changed symbols`
         }
+        directCount={impact.impacted.filter((item) => item.direct).length}
+        indirectCount={impact.impacted.filter((item) => !item.direct).length}
       />
 
       {impact.warnings.length > 0 ? (

@@ -21,6 +21,7 @@ Unresolved or ambiguous references are outside the graph by construction and
 are disclosed through warnings rather than guessed.
 """
 
+import json
 import logging
 
 import networkx as nx
@@ -112,6 +113,54 @@ def _path_from_target(parents: dict, node: str, start: str) -> list[str]:
     return list(reversed(edges))
 
 
+def _step_payload(source_id: str, target_id: str, by_id: dict, info: dict) -> dict:
+    """One complete path step from the stored representative edge evidence.
+
+    Values come from the actual stored edge record and symbol rows; missing
+    evidence stays missing (never invented, never guessed).
+    """
+    source = by_id.get(source_id)
+    target = by_id.get(target_id)
+    evidence = (info.get("evidence") or [{}])[0]
+    if not isinstance(evidence, dict):
+        evidence = {}
+    return {
+        "source_id": source_id,
+        "source_name": source.name if source else source_id,
+        "target_id": target_id,
+        "target_name": target.name if target else target_id,
+        "kind": info.get("kind"),
+        "file_path": evidence.get("file_path"),
+        "line": evidence.get("line"),
+        "column": evidence.get("column"),
+        "expression": evidence.get("expression"),
+        "confidence": info.get("confidence"),
+        "resolver": info.get("resolver"),
+    }
+
+
+def _steps_toward_target(parents: dict, node: str, start: str, by_id: dict, edge_info_of: dict) -> list[dict]:
+    """Steps ordered node → start (upstream), in stored edge direction."""
+    steps: list[dict] = []
+    current = node
+    while current != start:
+        next_hop, _edge_id = parents[current]
+        steps.append(_step_payload(current, next_hop, by_id, edge_info_of.get((current, next_hop), {})))
+        current = next_hop
+    return steps
+
+
+def _steps_from_target(parents: dict, node: str, start: str, by_id: dict, edge_info_of: dict) -> list[dict]:
+    """Steps ordered start → node (downstream), in stored edge direction."""
+    collected: list[dict] = []
+    current = node
+    while current != start:
+        previous_hop, _edge_id = parents[current]
+        collected.append(_step_payload(previous_hop, current, by_id, edge_info_of.get((previous_hop, current), {})))
+        current = previous_hop
+    return list(reversed(collected))
+
+
 class ImpactService:
     """Impact queries over one completed analysis' dependency graph."""
 
@@ -179,7 +228,7 @@ class ImpactService:
         target_set = set(unique_targets)
 
         edge_rows = self._edges.list_for_analysis(run.id)
-        out_neighbors, in_neighbors, edge_of = self._adjacency(symbols, by_id, edge_rows, run.id)
+        out_neighbors, in_neighbors, edge_of, edge_info_of = self._adjacency(symbols, by_id, edge_rows, run.id)
 
         orientations = ("downstream",) if direction == "downstream" else ("upstream",) if direction == "upstream" else ("upstream", "downstream")
         runs: dict[tuple[str, str], tuple[dict, dict]] = {}
@@ -243,10 +292,16 @@ class ImpactService:
                 _distance, parents = runs[(best_target, orientation)]
                 if orientation == "downstream":
                     edges = _path_from_target(parents, node, best_target)
+                    steps = _steps_from_target(parents, node, best_target, by_id, edge_info_of)
                 else:
                     edges = _path_toward_target(parents, node, best_target)
+                    steps = _steps_toward_target(parents, node, best_target, by_id, edge_info_of)
                 if edges:
-                    payload_paths.append({"edges": edges})
+                    # `edges` stays the backward-compatible edge-ID sequence
+                    # the graph canvas highlights; `steps` carries the
+                    # complete evidence so paths remain readable even when
+                    # none of the edges are loaded client-side.
+                    payload_paths.append({"edges": edges, "steps": steps})
             symbol = by_id[node]
             impacted_payload.append(
                 {
@@ -303,11 +358,11 @@ class ImpactService:
 
     # --------------------------------------------------------------- internals
     def _adjacency(self, symbols, by_id: dict, edge_rows, run_id: str):
-        """Deterministic successor/predecessor lists plus per-pair edge IDs.
+        """Deterministic successor/predecessor lists plus per-pair edge info.
 
         When a pair is connected by several edge kinds, the representative
         edge follows the priority CALLS > INHERITS > IMPORTS > REFERENCES (and
-        its stored ID), so paths are stable across runs.
+        its stored ID / evidence), so paths and steps are stable across runs.
         """
         out_neighbors: dict[str, list[str]] = {symbol.id: [] for symbol in symbols}
         in_neighbors: dict[str, list[str]] = {symbol.id: [] for symbol in symbols}
@@ -315,6 +370,9 @@ class ImpactService:
         # ID (same scheme the graph API exposes, so path edge IDs correlate).
         edge_of: dict[tuple[str, str], str] = {}
         edge_kind_of: dict[tuple[str, str], str] = {}
+        # Pair → representative stored evidence (kind, confidence, resolver,
+        # first evidence location) powering the complete path `steps`.
+        edge_info_of: dict[tuple[str, str], dict] = {}
         for row in edge_rows:
             pair = (row.source_id, row.target_id)
             current = edge_kind_of.get(pair)
@@ -323,6 +381,13 @@ class ImpactService:
             ):
                 edge_kind_of[pair] = row.kind
                 edge_of[pair] = view_edge_id(run_id, row.source_id, row.target_id, row.kind)
+                evidence = json.loads(row.evidence or "[]")
+                edge_info_of[pair] = {
+                    "kind": row.kind,
+                    "confidence": row.confidence,
+                    "resolver": row.resolver,
+                    "evidence": evidence if isinstance(evidence, list) else [],
+                }
             if row.target_id in out_neighbors and row.source_id in out_neighbors:
                 if row.target_id not in out_neighbors[row.source_id]:
                     out_neighbors[row.source_id].append(row.target_id)
@@ -337,7 +402,7 @@ class ImpactService:
             out_neighbors[node] = sorted(out_neighbors[node], key=sort_key)
         for node in in_neighbors:
             in_neighbors[node] = sorted(in_neighbors[node], key=sort_key)
-        return out_neighbors, in_neighbors, edge_of
+        return out_neighbors, in_neighbors, edge_of, edge_info_of
 
     def _risk_payload(
         self, by_id, target_symbols, run, edge_rows, coverage_status: dict | None = None

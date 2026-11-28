@@ -42,6 +42,7 @@ class AnalysisRepository(BaseRepository):
         python_file_count: int,
         symbol_count: int,
         edge_count: int = 0,
+        resolved_reference_count: int = 0,
         unresolved_reference_count: int = 0,
         ambiguous_reference_count: int = 0,
         error_code: str | None = None,
@@ -50,6 +51,7 @@ class AnalysisRepository(BaseRepository):
         run.python_file_count = python_file_count
         run.symbol_count = symbol_count
         run.edge_count = edge_count
+        run.resolved_reference_count = resolved_reference_count
         run.unresolved_reference_count = unresolved_reference_count
         run.ambiguous_reference_count = ambiguous_reference_count
         run.error_code = error_code
@@ -255,3 +257,12 @@ class DiagnosticRepository(BaseRepository):
             + counts.get("FILE_SKIPPED", 0)
             + counts.get("SOURCE_ENCODING_ERROR", 0),
         }
+
+    def severity_counts(self, analysis_id: str) -> dict[str, int]:
+        """Diagnostic row counts grouped by severity (exact, never capped)."""
+        rows = self.session.execute(
+            select(AnalysisDiagnostic.severity, func.count(AnalysisDiagnostic.id))
+            .where(AnalysisDiagnostic.analysis_id == analysis_id)
+            .group_by(AnalysisDiagnostic.severity)
+        ).all()
+        return {severity: int(count) for severity, count in rows}

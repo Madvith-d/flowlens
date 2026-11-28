@@ -14,6 +14,7 @@ import type {
   GraphNode,
   ImpactDirection,
 } from "@/types/api";
+import type { SourceEvidenceTarget } from "@/features/source-evidence/components/source-evidence-drawer";
 
 /**
  * Selected-node details: qualified identity, source location, metrics,
@@ -30,6 +31,7 @@ export function NodeDetailsPanel({
   onRetry,
   onSelectNode,
   onSelectEdge,
+  onSelectSource,
   expandedTruncated,
   expandBusy,
   expandError,
@@ -50,6 +52,8 @@ export function NodeDetailsPanel({
   onRetry: () => void;
   onSelectNode: (nodeId: string) => void;
   onSelectEdge: (edgeId: string) => void;
+  /** Opens the source evidence drawer for an evidence location (Phase 5). */
+  onSelectSource?: (evidence: SourceEvidenceTarget) => void;
   expandedTruncated: boolean;
   expandBusy: boolean;
   expandError: string | null;
@@ -139,6 +143,7 @@ export function NodeDetailsPanel({
           nodeById={nodeById}
           onSelectNode={onSelectNode}
           onSelectEdge={onSelectEdge}
+          onSelectSource={onSelectSource}
         />
         <NeighborList
           title="Direct callees / dependencies (downstream)"
@@ -147,6 +152,7 @@ export function NodeDetailsPanel({
           nodeById={nodeById}
           onSelectNode={onSelectNode}
           onSelectEdge={onSelectEdge}
+          onSelectSource={onSelectSource}
         />
 
         <fieldset className="space-y-2 rounded-md border p-3">
@@ -230,6 +236,7 @@ function NeighborList({
   nodeById,
   onSelectNode,
   onSelectEdge,
+  onSelectSource,
 }: {
   title: string;
   emptyNote: string;
@@ -237,6 +244,7 @@ function NeighborList({
   nodeById: ReadonlyMap<string, GraphNode>;
   onSelectNode: (nodeId: string) => void;
   onSelectEdge: (edgeId: string) => void;
+  onSelectSource?: (evidence: SourceEvidenceTarget) => void;
 }) {
   return (
     <div>
@@ -264,15 +272,35 @@ function NeighborList({
                 <Badge variant="outline">{edge.kind}</Badge>
                 <ConfidenceLabel confidence={edge.confidence} />
                 {edge.evidence.length > 0 ? (
-                  <Button
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0 text-xs text-muted-foreground underline-offset-2"
-                    onClick={() => onSelectEdge(edge.id)}
-                  >
-                    evidence: {edge.evidence[0].file_path}:{edge.evidence[0].line}
-                    {edge.evidence.length > 1 ? ` (+${edge.evidence.length - 1} more)` : ""}
-                  </Button>
+                  <>
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs text-muted-foreground underline-offset-2"
+                      onClick={() => onSelectEdge(edge.id)}
+                    >
+                      evidence: {edge.evidence[0].file_path}:{edge.evidence[0].line}
+                      {edge.evidence.length > 1 ? ` (+${edge.evidence.length - 1} more)` : ""}
+                    </Button>
+                    {onSelectSource ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-auto px-2 py-0.5 text-xs"
+                        title={`Open the source evidence drawer: ${edge.evidence[0].file_path}:${edge.evidence[0].line}`}
+                        onClick={() =>
+                          onSelectSource({
+                            file_path: edge.evidence[0].file_path,
+                            line: edge.evidence[0].line,
+                            kind: edge.kind,
+                            confidence: edge.confidence,
+                          })
+                        }
+                      >
+                        View source
+                      </Button>
+                    ) : null}
+                  </>
                 ) : (
                   <span className="text-xs text-muted-foreground">no evidence reported</span>
                 )}
@@ -290,10 +318,13 @@ export function EdgeDetailsPanel({
   edge,
   nodeById,
   onSelectNode,
+  onSelectSource,
 }: {
   edge: GraphEdge;
   nodeById: ReadonlyMap<string, GraphNode>;
   onSelectNode: (nodeId: string) => void;
+  /** Opens the source evidence drawer for an evidence location (Phase 5). */
+  onSelectSource?: (evidence: SourceEvidenceTarget) => void;
 }) {
   const source = nodeById.get(edge.source);
   const target = nodeById.get(edge.target);
@@ -356,15 +387,37 @@ export function EdgeDetailsPanel({
           ) : (
             <ul className="space-y-1.5">
               {edge.evidence.map((item, index) => (
-                <li key={index} className="rounded-md border px-2 py-1.5 text-sm">
-                  <code className="text-xs">
-                    {item.file_path}:{item.line}
-                    {item.column !== undefined ? `:${item.column}` : ""}
-                  </code>
-                  {item.expression ? (
-                    <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                      {item.expression}
-                    </p>
+                <li
+                  key={index}
+                  className="flex flex-wrap items-start justify-between gap-2 rounded-md border px-2 py-1.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <code className="text-xs">
+                      {item.file_path}:{item.line}
+                      {item.column !== undefined ? `:${item.column}` : ""}
+                    </code>
+                    {item.expression ? (
+                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                        {item.expression}
+                      </p>
+                    ) : null}
+                  </div>
+                  {onSelectSource ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-auto px-2 py-0.5 text-xs"
+                      onClick={() =>
+                        onSelectSource({
+                          file_path: item.file_path,
+                          line: item.line,
+                          kind: edge.kind,
+                          confidence: edge.confidence,
+                        })
+                      }
+                    >
+                      View source
+                    </Button>
                   ) : null}
                 </li>
               ))}

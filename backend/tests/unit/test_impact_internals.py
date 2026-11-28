@@ -201,3 +201,79 @@ def test_risk_with_coverage_included():
     assert coverage["included"] is True and coverage["normalized_value"] == 0.5
     assert risk["coverage_included"] is True
     assert abs(sum(f["weight"] for f in risk["factors"] if f["included"]) - 1.0) < 1e-6
+
+
+# ------------------------------------------------- complete path steps (Upgrade 1)
+from app.services.analysis.impact import (
+    _step_payload,
+    _steps_from_target,
+    _steps_toward_target,
+)
+
+
+class _Sym:
+    def __init__(self, node_id: str, name: str):
+        self.id = node_id
+        self.name = name
+
+
+def test_step_payload_from_stored_evidence():
+    by_id = {"s1": _Sym("s1", "checkout"), "s2": _Sym("s2", "calculate_total")}
+    info = {
+        "kind": "CALLS",
+        "confidence": "high",
+        "resolver": "static",
+        "evidence": [
+            {"file_path": "services/checkout.py", "line": 24, "column": 12, "expression": "calculate_total(cart)"}
+        ],
+    }
+    step = _step_payload("s1", "s2", by_id, info)
+    assert step == {
+        "source_id": "s1",
+        "source_name": "checkout",
+        "target_id": "s2",
+        "target_name": "calculate_total",
+        "kind": "CALLS",
+        "file_path": "services/checkout.py",
+        "line": 24,
+        "column": 12,
+        "expression": "calculate_total(cart)",
+        "confidence": "high",
+        "resolver": "static",
+    }
+
+
+def test_step_payload_missing_evidence_stays_missing():
+    """No evidence → nulls, never invented values."""
+    by_id = {"s1": _Sym("s1", "a"), "s2": _Sym("s2", "b")}
+    step = _step_payload("s1", "s2", by_id, {})
+    assert step["kind"] is None
+    assert step["file_path"] is None
+    assert step["line"] is None
+    assert step["confidence"] is None
+    # Unknown symbols fall back to their IDs (still connected, never guessed).
+    assert _step_payload("x", "y", {}, {})["source_name"] == "x"
+
+
+def test_steps_form_connected_sequences_in_both_orientations():
+    """Steps chain source→target and match the path orientation."""
+    by_id = {name: _Sym(name, name) for name in ("t", "a", "b")}
+    edge_info = {
+        ("t", "a"): {"kind": "CALLS", "confidence": "high", "resolver": "r", "evidence": [{"file_path": "f.py", "line": 1}]},
+        ("a", "b"): {"kind": "CALLS", "confidence": "high", "resolver": "r", "evidence": [{"file_path": "f.py", "line": 2}]},
+    }
+    parents = {"a": ("t", "e:t->a"), "b": ("a", "e:a->b")}
+
+    downstream = _steps_from_target(parents, "b", "t", by_id, edge_info)
+    assert [step["source_id"] for step in downstream] == ["t", "a"]
+    assert [step["target_id"] for step in downstream] == ["a", "b"]
+    # Every step's target is the next step's source: a valid connected chain.
+    assert all(
+        downstream[i]["target_id"] == downstream[i + 1]["source_id"]
+        for i in range(len(downstream) - 1)
+    )
+
+    upstream_parents = {"b": ("a", "e:b->a"), "a": ("t", "e:a->t")}
+    upstream = _steps_toward_target(upstream_parents, "b", "t", by_id, edge_info)
+    assert [step["source_id"] for step in upstream] == ["b", "a"]
+    assert [step["target_id"] for step in upstream] == ["a", "t"]

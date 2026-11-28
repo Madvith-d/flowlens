@@ -24,6 +24,8 @@ from app.repositories.users import UserRepository
 from app.services.analysis.service import AnalysisService
 from app.services.analysis.graph import AnalysisGraphService
 from app.services.analysis.impact import ImpactService
+from app.services.analysis.overview import AnalysisOverviewService
+from app.services.analysis.source import SourcePreviewService
 from app.services.analysis.diffmap import DiffService
 from app.services.analysis.coverage import CoverageService
 from app.services.analysis.reports import ReportService
@@ -236,6 +238,60 @@ def get_graph_bundle(
     db: Session = Depends(get_db),
 ) -> GraphBundle:
     return GraphBundle(request, db, user)
+
+
+class OverviewBundle:
+    """Request-scoped wiring for the analysis overview endpoint."""
+
+    def __init__(self, request: Request, db: Session, user: User):
+        self.request = request
+        self.db = db
+        self.settings = request.app.state.settings
+        self.user = user
+        self.service = AnalysisOverviewService(
+            settings=self.settings,
+            project_repo=ProjectRepository(db),
+            snapshot_repo=SnapshotRepository(db),
+            analysis_repo=AnalysisRepository(db),
+            symbol_repo=SymbolRepository(db),
+            edge_repo=DependencyEdgeRepository(db),
+            source_file_repo=SourceFileRepository(db),
+            diagnostic_repo=DiagnosticRepository(db),
+        )
+
+
+def get_overview_bundle(
+    user: User = Depends(get_current_user),
+    request: Request = None,
+    db: Session = Depends(get_db),
+) -> OverviewBundle:
+    return OverviewBundle(request, db, user)
+
+
+class SourceBundle:
+    """Request-scoped wiring for the source preview endpoint."""
+
+    def __init__(self, request: Request, db: Session, user: User):
+        self.request = request
+        self.db = db
+        self.settings = request.app.state.settings
+        self.user = user
+        self.service = SourcePreviewService(
+            settings=self.settings,
+            project_repo=ProjectRepository(db),
+            snapshot_repo=SnapshotRepository(db),
+            analysis_repo=AnalysisRepository(db),
+            source_file_repo=SourceFileRepository(db),
+            storage=SnapshotStorage(self.settings),
+        )
+
+
+def get_source_bundle(
+    user: User = Depends(get_current_user),
+    request: Request = None,
+    db: Session = Depends(get_db),
+) -> SourceBundle:
+    return SourceBundle(request, db, user)
 
 
 class DiffBundle:

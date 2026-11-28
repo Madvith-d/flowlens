@@ -29,6 +29,7 @@ export type ErrorCode =
   | "ANALYSIS_NOT_READY"
   | "DIFF_INVALID"
   | "COVERAGE_INVALID"
+  | "SOURCE_FILE_NOT_FOUND"
   | "NOT_FOUND"
   | "FORBIDDEN"
   | "CONFLICT"
@@ -132,6 +133,7 @@ export interface GitHubConnection {
 /** `DiagnosticsSummary` schema — counts only. */
 export interface DiagnosticsSummary {
   syntax_errors?: number;
+  resolved_references?: number;
   unresolved_references?: number;
   ambiguous_references?: number;
   skipped_files?: number;
@@ -228,6 +230,76 @@ export interface PaginatedSymbols {
   pagination: Pagination;
 }
 
+// ---------------------------------------------------------------- overview
+
+/**
+ * `OverviewHotspot` schema — a top-connectivity symbol. Highly connected
+ * symbols are potential change-impact hotspots, not necessarily defective code.
+ */
+export interface OverviewHotspot {
+  node_id: string;
+  qualified_name: string;
+  file_path: string;
+  kind: NodeKind;
+  in_degree: number;
+  out_degree: number;
+  total_degree: number;
+}
+
+/**
+ * `OverviewModule` schema — cross-module dependency counts of one module
+ * (internal relationships excluded).
+ */
+export interface OverviewModule {
+  node_id: string;
+  qualified_name: string;
+  file_path: string;
+  incoming: number;
+  outgoing: number;
+  total: number;
+}
+
+/** `AnalysisOverview` schema — `GET /analyses/{analysis_id}/overview`. */
+export interface AnalysisOverview {
+  analysis_id: ObjectId;
+  project: {
+    name: string;
+    provider: SourceProvider;
+    repository?: string | null;
+    ref?: string | null;
+    commit_sha?: string | null;
+  };
+  summary: {
+    files: number;
+    modules: number;
+    classes: number;
+    functions: number;
+    methods: number;
+    /** Unique dependency edges; structural CONTAINS is never counted. */
+    dependencies: number;
+  };
+  dependency_breakdown: {
+    CALLS: number;
+    IMPORTS: number;
+    INHERITS: number;
+    REFERENCES: number;
+  };
+  /** Exact resolver occurrence counters. */
+  resolution: {
+    resolved: number;
+    unresolved: number;
+    ambiguous: number;
+  };
+  /** Bounded to 10 entries. */
+  hotspots: OverviewHotspot[];
+  /** Bounded to 10 entries. */
+  top_modules: OverviewModule[];
+  diagnostics: {
+    syntax_errors: number;
+    warnings: number;
+  };
+}
+
 // -------------------------------------------------------------------- graph
 
 /** `EdgeKind` schema. `CONTAINS` is structural, not a dependency. */
@@ -304,6 +376,16 @@ export interface GraphResponse {
   total_edges?: number;
   /** Unresolved/ambiguous references recorded in diagnostics. */
   unresolved_count?: number;
+  /** Present only when the request scoped the graph with `focus_node_id`. */
+  scope?: GraphScope;
+}
+
+/** `GraphResponse.scope` — identifies the focus of a scoped graph request. */
+export interface GraphScope {
+  focus_node_id: string;
+  qualified_name: string;
+  kind: NodeKind;
+  file_path: string;
 }
 
 // ------------------------------------------------------------------ impact
@@ -359,9 +441,31 @@ export interface ImpactTargetRef {
   qualified_name: string;
 }
 
-/** `ImpactNode.paths[]` — ordered edge IDs forming one representative path. */
+/**
+ * `ImpactPathStep` schema — one complete hop of an impact path, built from
+ * the stored representative edge evidence. Missing evidence stays null.
+ */
+export interface ImpactPathStep {
+  source_id: string;
+  source_name: string;
+  target_id: string;
+  target_name: string;
+  kind?: EdgeKind | null;
+  file_path?: string | null;
+  line?: number | null;
+  column?: number | null;
+  expression?: string | null;
+  confidence?: Confidence | string | null;
+  resolver?: string | null;
+}
+
+/**
+ * `ImpactNode.paths[]` — ordered edge IDs (graph highlighting) plus the
+ * complete step evidence of each hop (independent of loaded graph edges).
+ */
 export interface ImpactPath {
   edges: string[];
+  steps?: ImpactPathStep[];
 }
 
 /** `ImpactNode` schema — one impacted symbol with per-target attribution. */
@@ -474,4 +578,28 @@ export interface ReportInfo {
   created_at: Timestamp;
   /** Download filename for the report. */
   filename: string;
+}
+
+// ------------------------------------------------------------ source preview
+
+/** `SourcePreview.lines[]` schema — one source line of the preview. */
+export interface SourceLine {
+  line_number: number;
+  content: string;
+}
+
+/**
+ * `SourcePreview` schema — bounded, read-only source evidence from the
+ * stored snapshot (`GET /analyses/{analysis_id}/source`).
+ */
+export interface SourcePreview {
+  analysis_id: ObjectId;
+  /** Snapshot-relative path; server storage paths never appear here. */
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  total_lines: number;
+  highlight_lines: number[];
+  /** At most 200 lines per response. */
+  lines: SourceLine[];
 }

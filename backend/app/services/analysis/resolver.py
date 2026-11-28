@@ -143,6 +143,7 @@ class ResolverDiagnostic:
 class ResolutionResult:
     edges: list[EdgeRecord] = field(default_factory=list)
     diagnostics: list[ResolverDiagnostic] = field(default_factory=list)
+    resolved_count: int = 0
     unresolved_count: int = 0
     ambiguous_count: int = 0
 
@@ -310,6 +311,7 @@ class _EdgeAccumulator:
 
     def __init__(self, max_evidence: int) -> None:
         self.max_evidence = max_evidence
+        self.resolved_occurrences = 0
         self._entries: dict[tuple[str, str, str], dict] = {}
 
     def add(
@@ -323,6 +325,7 @@ class _EdgeAccumulator:
     ) -> None:
         if source_id == target_id:
             return  # self-references carry no dependency information
+        self.resolved_occurrences += 1
         key = (source_id, target_id, kind)
         entry = self._entries.get(key)
         if entry is None:
@@ -396,12 +399,14 @@ class StaticResolver:
 
         self._collect_reference_diagnostics(warnings, result, max_reference_diagnostics)
         result.edges = accumulator.result()
+        result.resolved_count = accumulator.resolved_occurrences
         logger.info(
             "resolution finished",
             extra={
                 "context": {
                     "analysis_id": self.analysis_id,
                     "edges": len(result.edges),
+                    "resolved": result.resolved_count,
                     "unresolved": result.unresolved_count,
                     "ambiguous": result.ambiguous_count,
                 }

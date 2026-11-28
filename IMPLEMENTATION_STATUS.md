@@ -1,9 +1,9 @@
 # FlowLens — Implementation Status
 
 **Contributor:** Madvith (backend, GitHub integration, analysis engine)
-**Current branch:** `madvith-phase8` (backend workstream, cut from `main`
-`4dc8503` after the Phase 7A/7B merges)
-**Phase:** 8 complete (stabilization and security hardening — backend side)
+**Current branch:** `main` (all development — including Upgrade 1 — lands
+directly on `main`; the old per-contributor feature branches are history)
+**Phase:** Upgrade 1 — Explainable Analysis complete (Phases 0–8 below)
 
 ## Completed work
 
@@ -296,3 +296,220 @@ config).
   (tracked since Phase 3A; requires real app credentials).
 
 
+
+---
+
+# Upgrade 1 — Explainable Analysis (branch `main`)
+
+## Phase 0 — Reconnaissance and baseline (done)
+
+**Branch:** `main` (clean tree; only untracked `upgrade1.md`). Phase 1–8
+below all land directly on `main`.
+
+**Architecture assessment.** Backend: FastAPI + SQLAlchemy 2 + Alembic +
+NetworkX; request-scoped service "bundles" in `app/api/deps.py`;
+repositories in `app/repositories/`; analysis pipeline in
+`app/services/analysis/` (parser → resolver → graph/impact/risk/reports);
+graph views collapse symbols via a `representative` mapping and expose
+deterministic `view_edge_id` payloads shared by graph + impact; `CONTAINS`
+is structural and never stored. Frontend: Next.js App Router with typed
+services per feature, Cytoscape.js canvas, shared UI components, Vitest +
+RTL tests under `frontend/tests/`. Contract: single `contracts/openapi.yaml`
+mirrored by `frontend/src/types/api.ts`.
+
+**Baseline (before any Upgrade 1 change):**
+
+| Command | Result |
+|---|---|
+| `backend: .venv/bin/python -m pytest -q` | 227 passed |
+| `backend: python -m compileall -q app tests` | clean |
+| `frontend: npm test` | 142 passed (19 files) |
+| `frontend: npm run typecheck` | clean |
+| `frontend: npm run build` | clean |
+
+(No pre-existing failures. Node required `env -u LD_LIBRARY_PATH` in this
+environment — an IDE-injected libstdc++ conflict, unrelated to the repo.)
+
+**Planned files.** Backend: resolver/service/graph/impact extensions, new
+`overview.py` + source-preview service/route, `AnalysisRun` migration
+(resolved-reference counter), tests. Frontend: new `features/overview/` and
+`features/source-evidence/`, extended graph (scoped navigation,
+breadcrumbs), impact (summary, risk redesign, step paths), types, tests.
+Contract + docs updated alongside each phase.
+
+
+## Phase 1 — Repository Analysis Overview (done)
+
+**Backend.** `GET /api/v1/analyses/{analysis_id}/overview`
+(`app/api/v1/overview.py`, service `app/services/analysis/overview.py`,
+`OverviewBundle` in `app/api/deps.py`). Computed from stored analysis data
+only: repository statistics (files/modules/classes/functions/methods,
+dependency edges excluding `CONTAINS`), dependency breakdown by kind
+(CALLS/IMPORTS/INHERITS/REFERENCES), resolution statistics from the run's
+authoritative resolver counters, top-10 dependency hotspots (in/out/total
+degree, deterministic ordering), top modules by cross-module dependency
+count, and diagnostics (syntax errors, warnings). 409 `ANALYSIS_NOT_READY`
+while incomplete; ownership enforced; empty repositories return zeroes.
+Migration `a9c4d1e2b3f5` adds `resolved_reference_count` to `analysis_runs`
+(the smallest persisted metric that makes the resolution summary
+verifiable; previously only unresolved/ambiguous were persisted).
+
+**Frontend.** `frontend/src/features/overview/` (`overview-service.ts` plus
+`analysis-overview`, `repository-stats`, `architecture-summary`,
+`dependency-breakdown`, `dependency-hotspots`, `analysis-quality`), page
+`src/app/(protected)/projects/[project_id]/overview/page.tsx`. Loading
+skeletons, empty/failed states, no sample data; hotspots deep-link into the
+graph (`?node=`), the architecture summary links into scoped module graphs.
+The workspace's completed-analysis CTA opens the overview first.
+
+**Contract.** `AnalysisOverview`, `OverviewHotspot`, `OverviewModule`
+schemas; `resolved_references` added to `DiagnosticsSummary`; TS types in
+`frontend/src/types/api.ts`.
+
+**Tests.** `backend/tests/integration/test_overview_api.py` (11: statistics,
+breakdown, resolution counters, hotspot ordering, cross-module counts,
+diagnostics, empty repository, not-ready, ownership, provider variants).
+`frontend/tests/analysis-overview.test.tsx` (5).
+
+## Phase 2 — Progressive Dependency Graph Navigation (done)
+
+**Backend.** Optional `focus_node_id` on `GET /analyses/{id}/graph`
+(`services/analysis/graph.py`). The scoped response serves the focus symbol,
+its lexical descendants at the requested view level, and direct external
+dependency partners as context; truncation prefers scoped nodes. The
+response gains a `scope` block (focus id, qualified name, kind, file path).
+Without `focus_node_id` the historical full view is unchanged
+(backward compatible). Containment stays structural; no duplicated node
+IDs; cycles unaffected.
+
+**Frontend.** Default view is now `module` (`graph-filters.tsx`).
+`graph-workspace.tsx` maintains a scope trail with breadcrumbs
+(Repository → module → class → function), a "Back to …" action, and
+`drillIntoSelected()` (module→class, class→function, with a class-probe
+fallback to function view for modules without classes). Manual view
+changes reset the scope; selection survives scope changes; node/edge
+counts and truncation notes preserved. Deep links `?view=`/`?node=` are
+supported via `initialView`/`initialSelectedNodeId`.
+
+**Tests.** `backend/tests/integration/test_graph_scope_api.py` (9),
+`frontend/tests/graph-scope-navigation.test.tsx` (4), two updated
+assertions in `tests/graph-workspace.test.tsx`.
+
+## Phase 3 — Explainable Change Impact Analysis (done)
+
+**Frontend only (backend algorithm untouched).** New
+`impact-summary.tsx`: plain-English, direction-aware wording generated from
+the returned paths (upstream = callers that may be affected; downstream =
+dependencies the target uses — never conflated), direct vs indirect
+callers, longest path, reachable totals, truncation/unresolved warnings.
+`risk-score-card.tsx` redesigned: score/100 with interpretation tiers,
+direct/indirect counts, top contributors ranked by
+`weight × normalized value × 100` points, explicit coverage status
+(absent coverage is stated, never labelled uncovered), and the full factor
+table (raw/normalized/weight, included/excluded, version, caveats) moved
+into a collapsible "How is this score calculated?" section.
+
+**Tests.** `frontend/tests/impact-panel.test.tsx` (12, incl. summary and
+contributor rendering).
+
+## Phase 4 — Complete Dependency Path Visualization (done)
+
+**Backend.** Impact paths keep their `edges` array (graph highlighting)
+and gain `steps`: per-hop `{source_id, source_name, target_id,
+target_name, kind, file_path, line, column, expression, confidence,
+resolver}` taken from the representative edge's stored evidence
+(`services/analysis/impact.py`: `_step_payload`, `_steps_toward_target`
+for upstream ordering impacted→target, `_steps_from_target` for
+downstream). Evidence is never reconstructed from node names; missing
+evidence stays missing.
+
+**Frontend.** `impact-path-details.tsx` rewritten: step-by-step vertical
+path (symbol buttons that select in the graph, kind badge, file:line
+evidence button, confidence badge, expression), direction-aware. Legacy
+responses without `steps` fall back to edge-ID resolution against the
+visible graph; unresolvable edges show an honest "not loaded in the
+current graph view" note — a raw edge ID is never the only explanation.
+
+**Tests.** Unit additions in `backend/tests/unit/test_impact_internals.py`,
+integration `test_impact_steps_api.py` (6), frontend path-step tests in
+`tests/impact-panel.test.tsx`.
+
+## Phase 5 — Source Code Evidence Navigation (done)
+
+**Backend.** `GET /api/v1/analyses/{analysis_id}/source`
+(`app/api/v1/source.py`, service `app/services/analysis/source.py`,
+`SourceBundle`): bounded (max 200 lines) preview from the stored snapshot.
+Ownership + completed-state enforced; only catalogued snapshot paths
+accepted; absolute paths, `..`, backslashes, and symlink escapes rejected
+(realpath containment); snapshot-relative paths only — server paths never
+leak. Errors: 404 `SOURCE_FILE_NOT_FOUND`, 400 `VALIDATION_ERROR`.
+
+**Frontend.** `frontend/src/features/source-evidence/`:
+`source-service.ts` (`getSourcePreview`, `sourceLoadError`,
+`githubSourceUrl` — immutable commit SHA, URL-encoded segments, `#L`
+fragments), `source-code-viewer.tsx` (lightweight regex Python
+highlighter — no new dependency), `source-evidence-drawer.tsx` (8 context
+lines around the evidence line, relationship kind/confidence badges,
+"View on GitHub" when provenance exists, explicit ZIP-upload note
+otherwise). Opened from node relationship lists, edge evidence, and
+impact path steps (`onSelectSource` wired through `node-details-panel`,
+`impact-panel`, `impact-path-details`, and the workspace).
+
+**Tests.** `backend/tests/integration/test_source_api.py` (11),
+`frontend/tests/source-evidence.test.tsx` (10).
+
+## Phase 6 — Full Frontend Integration (done)
+
+Project destinations are Overview → Dependency Graph → Change Review →
+Reports, integrated into the existing Next.js routes. The completed-
+analysis block in the workspace links the Overview first; the overview
+header deep-links the graph with the current analysis; the graph workspace
+header links back to the overview and review pages. Existing GitHub
+import, ZIP upload, diff review, coverage, and report flows untouched
+(all covered by the suites below).
+
+## Phase 7 — Testing and Validation (done)
+
+New suites: overview (11), scoped graph (9), impact steps (6+3 unit),
+source preview (11), and a full end-to-end walkthrough
+`backend/tests/integration/test_upgrade1_e2e.py` that zips the real
+on-disk `sample-project/` fixture and drives upload → analysis →
+overview → module graph → scoped class graph → scoped function graph →
+upstream impact with step verification → source evidence at the exact
+step line → Markdown report — every value from stored analysis data.
+The sample fixture (`sample-project/app/`) exercises cross-module calls,
+module-alias calls, a class hierarchy, and a nested function.
+
+**Final validation results (actual runs):**
+
+| Command | Result |
+|---|---|
+| `backend: .venv/bin/python -m pytest -q` | 268 passed |
+| `backend: python -m compileall -q app tests alembic/versions` | clean |
+| `frontend: npm test -- --run` | 162 passed (22 files) |
+| `frontend: npm run typecheck` | clean |
+| `frontend: npm run build` | clean (all routes compiled) |
+| `contracts/openapi.yaml` (yaml.safe_load) | valid; 30 paths, 49 schemas |
+| `alembic upgrade head` on a fresh DB | clean (incl. `a9c4d1e2b3f5`) |
+| `alembic upgrade f7a3b9c1d204 → head` on an existing DB | clean |
+| `alembic downgrade -1` → `upgrade head` round-trip | clean |
+
+## Phase 8 — Documentation (done)
+
+README, product.md, scope.md, phases.md, docs/architecture.md, this file,
+and `contracts/openapi.yaml` updated for Upgrade 1; stale
+"main is scaffold-only" branch notes removed.
+
+## Upgrade 1 — Known issues and limitations
+
+- A bare-name reference that collides with a module name (e.g. a function
+  `checkout()` inside `app/checkout.py`) is honestly reported ambiguous by
+  the resolver and excluded from the graph; the sample fixture avoids the
+  collision by naming the module `app/orders.py`.
+- Resolution counters on the overview are occurrence-based (per reference),
+  while dependency edges are deduplicated per (source, target, kind) —
+  the two are reported separately and never derived from each other.
+- The source evidence drawer fetches analysis + snapshot metadata eagerly
+  on the graph workspace to resolve GitHub provenance (two small GETs).
+- Live manual smoke testing against a real GitHub App remains outstanding
+  (pre-existing caveat; mocked-provider integration tests cover the flow).

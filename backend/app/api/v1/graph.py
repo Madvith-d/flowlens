@@ -22,10 +22,17 @@ def get_graph(
     node_kinds: list[str] | None = Query(None),
     edge_kinds: list[str] | None = Query(None),
     limit: int = Query(500, ge=1, le=2000),
+    focus_node_id: str | None = Query(None, max_length=64),
     user=Depends(get_current_user),
     bundle=Depends(get_graph_bundle),
 ):
-    """Bounded, filtered subgraph. `truncated` reports server-side limits."""
+    """Bounded, filtered subgraph. `truncated` reports server-side limits.
+
+    `focus_node_id` (optional) scopes the response to that symbol and its
+    lexical descendants at the requested view level, plus their direct
+    dependency partners as context. Without it the full view graph is
+    returned (backward compatible).
+    """
     return bundle.service.graph(
         user,
         analysis_id,
@@ -33,6 +40,7 @@ def get_graph(
         node_kinds=list(node_kinds or []),
         edge_kinds=list(edge_kinds or []),
         limit=limit,
+        focus_node_id=focus_node_id,
     )
 
 

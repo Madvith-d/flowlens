@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, FileDiff, Network, PlayCircle, Settings2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, FileDiff, LayoutDashboard, Network, PlayCircle, Settings2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -269,9 +269,15 @@ export default function ProjectWorkspacePage() {
                           </p>
                           <div className="flex flex-wrap items-center gap-2">
                             <Button asChild>
+                              <Link href={`/projects/${projectId}/overview?analysis=${analysis.id}`}>
+                                <LayoutDashboard aria-hidden="true" className="size-4" />
+                                Open analysis overview
+                              </Link>
+                            </Button>
+                            <Button asChild variant="outline">
                               <Link href={`/projects/${projectId}/graph?analysis=${analysis.id}`}>
                                 <Network aria-hidden="true" className="size-4" />
-                                Open dependency graph
+                                Dependency graph
                               </Link>
                             </Button>
                             <Button asChild variant="outline">

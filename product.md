@@ -349,6 +349,46 @@ All major controls must have loading, empty, success, and error states. Authenti
 - Unresolved relationships: diagnostics, not fabricated edges.
 - Hosted GitHub PR integration, PDF export, multi-language support, collaboration, and billing: future scope.
 
+## 12a. Upgrade 1 — Explainable Analysis (implemented)
+
+Upgrade 1 makes the MVP's analysis results interpretable without changing the
+analysis algorithms. All of it is implemented on `main`:
+
+- **Repository Overview** (`GET /api/v1/analyses/{id}/overview` and the
+  Overview page): repository statistics (files, modules, classes, functions,
+  methods, dependency edges), a dependency-type breakdown (calls, imports,
+  inheritance, references), reference-resolution quality (resolved /
+  unresolved / ambiguous from the run's authoritative counters), the ten
+  most connected symbols with in/out degrees, the most connected modules by
+  cross-module dependency count, and analysis diagnostics. This is the
+  default destination after an analysis completes. Highly connected symbols
+  are presented as potential change-impact hotspots, not defective code.
+- **Progressive graph navigation:** the dependency graph starts at module
+  level; users drill into a module (class view) and a class (function view)
+  with breadcrumbs and back navigation. The scoped requests use the
+  `focus_node_id` graph parameter; the unscoped API is unchanged.
+- **Explainable impact:** a plain-English summary before the result table
+  (selected targets, direction, direct vs indirect callers, downstream
+  dependencies, reachable totals, longest path, truncation and unresolved
+  warnings), phrased so upstream (callers that may be affected) is never
+  conflated with downstream (dependencies the target uses).
+- **Explainable risk score:** the score is shown out of 100 as a
+  prioritization heuristic with the top contributing factors ranked by their
+  applied weight × normalized value; the full factor table (raw values,
+  normalized values, weights, included/excluded status, version, caveats)
+  lives behind an expandable "How is this score calculated?" section. Absent
+  coverage is stated explicitly, never labelled uncovered.
+- **Complete dependency paths:** impact paths include per-step evidence
+  (source/target symbols, relationship kind, file, line, column,
+  expression, confidence, resolver) alongside the historical edge-ID
+  arrays, so paths stay readable even when their edges are not loaded in
+  the visible graph. Evidence comes from the stored edge records only.
+- **Source evidence:** a bounded, ownership-protected source preview
+  (`GET /api/v1/analyses/{id}/source`) serves the exact snapshot lines that
+  established a relationship; the drawer opens from graph relationships,
+  edge evidence, and impact path steps, and links to the exact GitHub
+  file/line at the analyzed commit SHA when GitHub provenance exists.
+
 ## 13. Official GitHub design references
 
 - [Differences between GitHub Apps and OAuth Apps](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)

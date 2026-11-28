@@ -323,6 +323,25 @@ describe("impact panel (Phase 6B)", () => {
     expect(screen.getByText(/computed without coverage/i)).toBeInTheDocument();
     expect(screen.getByText(/heuristic · not a failure probability/i)).toBeInTheDocument();
 
+    // Primary display (Phase 3 redesign): impacted counts, top contributors,
+    // explicit coverage status.
+    expect(screen.getByTestId("risk-impacted-counts")).toHaveTextContent(
+      "1 directly impacted · 1 indirectly impacted"
+    );
+    expect(screen.getByText(/top contributing factors/i)).toBeInTheDocument();
+    const contributors = screen.getAllByTestId("risk-contributor");
+    expect(contributors.length).toBeGreaterThan(0);
+    // Contributors are ranked by score points (descending).
+    const points = contributors.map(
+      (node) => Number(node.querySelector("[data-testid='risk-contributor-points']")?.textContent?.replace(/^\+| points$/g, ""))
+    );
+    expect(points).toEqual([...points].sort((a, b) => b - a));
+    expect(screen.getByTestId("risk-coverage-status")).toHaveTextContent(
+      /coverage was not included/i
+    );
+
+    // Technical details are collapsible; open them for the full table.
+    await user.click(screen.getByRole("button", { name: /how is this score calculated\?/i }));
     const factorTable = screen.getByRole("table", {
       name: /risk score factor breakdown/i,
     });
@@ -340,7 +359,7 @@ describe("impact panel (Phase 6B)", () => {
     expect(
       screen.getByText(/prioritization heuristic, not a predicted failure probability/i)
     ).toBeInTheDocument();
-    expect(screen.getByText(/renormalized/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/renormalized/i).length).toBeGreaterThan(0);
   });
 
   it("renders an empty state when nothing is impacted", async () => {
@@ -477,18 +496,93 @@ describe("impact panel (Phase 6B)", () => {
       ).toBe(true);
     });
 
-    // Path details render the returned edge sequence with visible-graph data.
+    // Path details render the returned edge sequence with visible-graph data
+    // (legacy response shape: no `steps`, so edges resolve against the
+    // visible graph).
     expect(await screen.findByText(/representative paths — app\.api:handler/i)).toBeInTheDocument();
     expect(await screen.findByText(/Path 1 — 1 edge/i)).toBeInTheDocument();
-    expect(screen.getByText(/runs impacted → target/i)).toBeInTheDocument();
     // The chain endpoints appear in the path list (qualified names).
     expect(screen.getAllByText("app.api:handler").length).toBeGreaterThan(0);
     expect(screen.getAllByText("app.core:load_data").length).toBeGreaterThan(0);
     // At least one chain entry exposes its evidence for inspection
     // (selected-node details also render it per edge).
     expect(
-      screen.getAllByRole("button", { name: /evidence: app\/api\.py:12/i }).length
+      screen.getAllByRole("button", { name: /app\/api\.py:12/i }).length
     ).toBeGreaterThan(0);
+  });
+
+  it("renders complete path steps independently of loaded graph edges", async () => {
+    // Phase 4: steps carry full evidence, so a path stays readable even when
+    // its edges are not in the visible graph (e-unknown is not loaded).
+    const withSteps = impactResult({
+      impacted: [
+        {
+          node_id: "n3",
+          kind: "function",
+          qualified_name: "app.web:route",
+          direct: false,
+          min_hops: 2,
+          paths: [
+            {
+              edges: ["e-unknown", "e1"],
+              steps: [
+                {
+                  source_id: "n3",
+                  source_name: "route",
+                  target_id: "n2",
+                  target_name: "handler",
+                  kind: "CALLS",
+                  file_path: "app/web.py",
+                  line: 40,
+                  column: 4,
+                  expression: "handler()",
+                  confidence: "high",
+                  resolver: "static",
+                },
+                {
+                  source_id: "n2",
+                  source_name: "handler",
+                  target_id: "n1",
+                  target_name: "load_data",
+                  kind: "CALLS",
+                  file_path: "app/api.py",
+                  line: 12,
+                  column: 8,
+                  expression: "load_data()",
+                  confidence: "high",
+                  resolver: "static",
+                },
+              ],
+            },
+          ],
+          attributed_to: ["n1"],
+        },
+      ],
+    });
+    fetchMock.mockImplementation(defaultHandler(withSteps));
+
+    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    const user = userEvent.setup();
+    await selectTargetNode(user);
+    await addTargetAndRun(user);
+
+    // Focus the impacted symbol to open its representative paths.
+    const table = await screen.findByRole("table", {
+      name: /impacted symbols with direct or indirect status/i,
+    });
+    await user.click(
+      within(table).getAllByRole("button", { name: /select in graph/i })[0]
+    );
+
+    expect(await screen.findByText(/representative paths — app\.web:route/i)).toBeInTheDocument();
+    // The full 2-hop chain renders step by step from the backend evidence —
+    // both hops, including the one whose edge is not loaded.
+    expect(await screen.findByText(/app\/web\.py:40/i)).toBeInTheDocument();
+    expect(screen.getByText(/app\/api\.py:12/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/high confidence/i).length).toBeGreaterThan(0);
+    expect(screen.getByText("handler()")).toBeInTheDocument();
+    // No raw edge ID is shown as the only explanation.
+    expect(screen.queryByText(/edge e-unknown/i)).not.toBeInTheDocument();
   });
 
   it("shows missing path edges as bare ids instead of reconstructing them", async () => {
@@ -508,11 +602,13 @@ describe("impact panel (Phase 6B)", () => {
     await user.click(buttons[1]);
 
     expect(await screen.findByText(/representative paths — app\.web:route/i)).toBeInTheDocument();
-    expect(screen.getByText(/edge e-unknown/i)).toBeInTheDocument();
-    expect(screen.getByText(/not in the visible graph/i)).toBeInTheDocument();
-    // No orientation is claimed for a path that cannot be fully resolved.
-    expect(screen.queryByText(/runs impacted → target/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/runs target → impacted/i)).not.toBeInTheDocument();
+    // Honest fallback for the unloaded edge — never a bare edge ID as the
+    // only explanation (Phase 4).
+    expect(
+      screen.getByText(/not loaded in the current graph view/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/edge not in the visible graph/i)).toBeInTheDocument();
+    expect(screen.queryByText(/edge e-unknown/i)).not.toBeInTheDocument();
   });
 
   it("renders impact status in the accessible table view and legend as text", async () => {

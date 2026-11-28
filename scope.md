@@ -3,6 +3,15 @@
 **Purpose:** Define the MVP boundary, ownership and security constraints, and measurable acceptance criteria.  
 **Authority:** `product.md` describes expected product behavior. This file defines what must ship in the MVP and how completion is verified. `phases.md` defines implementation order and branch workflow.
 
+> **Status note (Upgrade 1):** The MVP scope below shipped and was verified
+> (see `IMPLEMENTATION_STATUS.md`). Sections 4–7 describe the historical
+> two-person branch workflow used during the MVP phases; both feature
+> branches were merged into `main` and retired, and **all current development
+> (including Upgrade 1 — Explainable Analysis) lands directly on `main`**.
+> Upgrade 1 added the analysis overview, scoped graph navigation, impact
+> step evidence, and source preview on top of this scope; its acceptance
+> results are recorded in `IMPLEMENTATION_STATUS.md`.
+
 ## 1. Release definition
 
 The MVP is a working Python code dependency and change-impact application with GitHub sign-in, GitHub App repository connection, ZIP upload, static analysis, interactive dependency graph, impact simulation, unified-diff mapping, optional Coverage.py overlay, and Markdown reports.

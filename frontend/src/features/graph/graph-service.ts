@@ -33,6 +33,11 @@ export interface GraphFilters {
   edgeKinds?: readonly EdgeKind[];
   /** Maximum number of nodes returned; contract max is 2000. */
   limit?: number;
+  /**
+   * Optional scope: the focus symbol and its lexical descendants at the
+   * requested view level, plus direct dependency partners as context.
+   */
+  focusNodeId?: string;
 }
 
 /** `GET /api/v1/analyses/{analysis_id}/graph` — bounded filtered subgraph. */
@@ -52,6 +57,7 @@ export function getGraph(
         ? filters.edgeKinds
         : undefined,
       limit: filters?.limit,
+      focus_node_id: filters?.focusNodeId,
     },
     signal
   );

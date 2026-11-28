@@ -337,6 +337,7 @@ class AnalysisService:
             python_file_count=len(source_files),
             symbol_count=len(symbols),
             edge_count=len(resolution.edges),
+            resolved_reference_count=resolution.resolved_count,
             unresolved_reference_count=unresolved,
             ambiguous_reference_count=ambiguous,
         )
@@ -421,6 +422,7 @@ class AnalysisService:
         summary = self._diagnostics.summary(analysis_id)
         if run is not None:
             # Exact occurrence counters from the resolver (rows may be capped).
+            summary["resolved_references"] = run.resolved_reference_count
             summary["unresolved_references"] = run.unresolved_reference_count
             summary["ambiguous_references"] = run.ambiguous_reference_count
         return summary

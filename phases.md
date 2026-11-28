@@ -4,6 +4,14 @@
 **Owners:** Madvith (backend, GitHub integration, analysis engine) and Sameeksha (frontend, visualization, user experience).  
 **Source of truth:** `product.md` defines product behavior; `scope.md` defines MVP boundaries and acceptance gates; this file defines execution order and integration checkpoints.
 
+> **Status note (Upgrade 1):** The MVP phases below completed and were
+> merged; both feature branches were retired and **all current development
+> lands directly on `main`** (the "do not commit to `main`" rule below was
+> an MVP-phase rule and no longer applies). Upgrade 1 — Explainable Analysis
+> (overview, scoped graph navigation, impact step evidence, source preview)
+> has been implemented on `main`; see `IMPLEMENTATION_STATUS.md` for the
+> phase-by-phase record and final validation results.
+
 ## 0. Rules for both AI agents
 
 1. Read `product.md`, `scope.md`, `phases.md`, and your assigned `agent-*.md` before editing code.

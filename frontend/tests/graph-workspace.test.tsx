@@ -141,7 +141,8 @@ describe("graph workspace", () => {
 
     const url = lastUrl();
     expect(url.pathname).toBe("/api/v1/analyses/a1/graph");
-    expect(url.searchParams.get("view")).toBe("function");
+    // Module-first default (Upgrade 1, Phase 2).
+    expect(url.searchParams.get("view")).toBe("module");
     expect(url.searchParams.get("limit")).toBe("500");
     expect(screen.getByText(/Dependency graph — Service A/i)).toBeInTheDocument();
   });
@@ -153,7 +154,7 @@ describe("graph workspace", () => {
     expect(await screen.findByText(/1 visible node/i)).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /file \/ module/i }));
+    await user.click(screen.getByRole("radio", { name: /function \/ method/i }));
 
     await waitFor(() => {
       const graphCalls = urlsCalled().filter((url) => url.includes("/graph"));
@@ -162,7 +163,7 @@ describe("graph workspace", () => {
     const lastGraphUrl = new URL(
       urlsCalled().filter((url) => url.includes("/graph")).slice(-1)[0]
     );
-    expect(lastGraphUrl.searchParams.get("view")).toBe("module");
+    expect(lastGraphUrl.searchParams.get("view")).toBe("function");
 
     // Node-kind filters serialize as repeated params.
     await user.click(screen.getByRole("checkbox", { name: /^module$/i }));

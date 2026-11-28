@@ -27,32 +27,57 @@ import {
 } from "@/features/graph/components/node-details-panel";
 import { ImpactPanel } from "@/features/impact/components/impact-panel";
 import type { ImpactHighlight } from "@/features/impact/impact-service";
+import { getAnalysis } from "@/features/analysis/analysis-service";
+import { listSnapshots } from "@/features/projects/projects-service";
+import { SourceEvidenceDrawer } from "@/features/source-evidence/components/source-evidence-drawer";
+import type { SourceEvidenceTarget } from "@/features/source-evidence/components/source-evidence-drawer";
 import type {
   GraphEdge,
   GraphNode,
   GraphResponse,
+  GraphView,
   ImpactDirection,
 } from "@/types/api";
 
 /**
- * Interactive dependency graph workspace (Phase 5B).
+ * Interactive dependency graph workspace (Phase 5B; scoped navigation in
+ * Upgrade 1, Phase 2).
  *
  * Everything rendered comes from the graph endpoint group in the contract:
  * the filtered graph, node detail, and bounded neighbor expansion. The base
  * graph is always a bounded server response (`truncated` respected); neighbor
  * expansions are merged additively into the visible graph. No edge, metric,
  * or neighbor is invented client-side.
+ *
+ * Progressive navigation: users start at module level, drill into modules
+ * (class view) and classes (function view), and move back through
+ * breadcrumbs without losing the repository context. The scoped requests use
+ * the backend `focus_node_id` parameter; the served scope is the server's.
  */
 export function GraphWorkspace({
   projectId,
   analysisId,
   projectName,
+  initialView,
+  initialSelectedNodeId,
 }: {
   projectId: string;
   analysisId: string;
   projectName: string;
+  /** Initial view level (e.g. from a `?view=` link); defaults to module. */
+  initialView?: GraphView;
+  /** Node to select once the workspace mounts (e.g. from a `?node=` link). */
+  initialSelectedNodeId?: string | null;
 }) {
-  const [filters, setFilters] = React.useState<GraphFilterState>(DEFAULT_GRAPH_FILTERS);
+  const [filters, setFilters] = React.useState<GraphFilterState>({
+    ...DEFAULT_GRAPH_FILTERS,
+    view: initialView ?? DEFAULT_GRAPH_FILTERS.view,
+  });
+
+  // Scope trail for progressive navigation (breadcrumbs + back action).
+  const [scopeTrail, setScopeTrail] = React.useState<ScopeStep[]>([
+    { view: filters.view, focusNodeId: null, label: "Repository" },
+  ]);
 
   // Additive neighbor-expansion data merged on top of the server-filtered
   // base graph. Reset whenever the base request changes.
@@ -63,12 +88,40 @@ export function GraphWorkspace({
   const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = React.useState<string | null>(null);
   const [displayMode, setDisplayMode] = React.useState<"canvas" | "table">("canvas");
+  const [drillBusy, setDrillBusy] = React.useState(false);
+  const [drillError, setDrillError] = React.useState<string | null>(null);
+
+  // ---- source evidence drawer (Upgrade 1, Phase 5) --------------------------
+  const [sourceTarget, setSourceTarget] = React.useState<SourceEvidenceTarget | null>(null);
+  const [sourceOpen, setSourceOpen] = React.useState(false);
+  const handleSelectSource = React.useCallback((evidence: SourceEvidenceTarget) => {
+    setSourceTarget(evidence);
+    setSourceOpen(true);
+  }, []);
+
+  // Provenance for the "View on GitHub" link: the analysis run identifies the
+  // snapshot, and the snapshot carries the immutable commit SHA. ZIP imports
+  // have no provenance, so the drawer explains that instead of a dead link.
+  const analysisRun = useAsync(() => getAnalysis(analysisId), [analysisId]);
+  const snapshots = useAsync(
+    () => listSnapshots(projectId, { page: 1, perPage: 100 }),
+    [projectId]
+  );
+  const githubProvenance = React.useMemo(() => {
+    const snapshotId = analysisRun.data?.snapshot_id;
+    if (!snapshotId || !snapshots.data) return null;
+    const snapshot = snapshots.data.items.find((item) => item.id === snapshotId);
+    const provenance = snapshot?.github_provenance;
+    return provenance ? { full_name: provenance.full_name, commit_sha: provenance.commit_sha } : null;
+  }, [analysisRun.data, snapshots.data]);
+
 
   const filterKey = [
     filters.view,
     [...filters.nodeKinds].sort().join(","),
     [...filters.edgeKinds].sort().join(","),
     filters.limit,
+    filters.focusNodeId ?? "",
   ].join("|");
 
   const base = useAsync(
@@ -79,6 +132,7 @@ export function GraphWorkspace({
           nodeKinds: filters.nodeKinds,
           edgeKinds: filters.edgeKinds,
           limit: filters.limit,
+          focusNodeId: filters.focusNodeId ?? undefined,
         });
       } catch (cause) {
         // Wrap so `useAsync` surfaces the graph-specific message
@@ -90,14 +144,106 @@ export function GraphWorkspace({
     [analysisId, filterKey]
   );
 
-  // A new base request invalidates merged expansions and the selection.
+  // A new base request invalidates merged expansions. The selection is kept
+  // across scope/filter changes (progressive navigation must not lose it);
+  // a different analysis resets everything.
   React.useEffect(() => {
     setExtraNodes([]);
     setExtraEdges([]);
     setExpandedTruncated(false);
-    setSelectedNodeId(null);
     setSelectedEdgeId(null);
   }, [analysisId, filterKey]);
+  React.useEffect(() => {
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setScopeTrail([{ view: initialView ?? DEFAULT_GRAPH_FILTERS.view, focusNodeId: null, label: "Repository" }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysisId]);
+
+  // Initial deep-link selection (e.g. hotspot navigation from the overview).
+  React.useEffect(() => {
+    if (initialSelectedNodeId) setSelectedNodeId(initialSelectedNodeId);
+  }, [initialSelectedNodeId]);
+
+  // ---- scope navigation --------------------------------------------------
+  const applyScopeStep = React.useCallback((step: ScopeStep) => {
+    setScopeTrail((trail) => {
+      // The trail never repeats the same scope twice in a row.
+      const next = [...trail];
+      while (next.length > 1 && next[next.length - 1].focusNodeId === step.focusNodeId && next[next.length - 1].view === step.view) {
+        next.pop();
+      }
+      next.push(step);
+      return next;
+    });
+    setFilters((current) => ({ ...current, view: step.view, focusNodeId: step.focusNodeId }));
+  }, []);
+
+  const handleFilterChange = React.useCallback(
+    (next: GraphFilterState) => {
+      if (next.view !== filters.view) {
+        // A manual view switch always starts from that view's top level.
+        setFilters({ ...next, focusNodeId: null });
+        setScopeTrail([{ view: next.view, focusNodeId: null, label: "Repository" }]);
+        return;
+      }
+      setFilters(next);
+    },
+    [filters.view]
+  );
+
+  /** Drill into the selected module (class view) or class (function view). */
+  const drillIntoSelected = async () => {
+    if (!selectedNodeId || drillBusy) return;
+    const node = nodeById.get(selectedNodeId);
+    if (!node || (node.kind !== "module" && node.kind !== "class")) return;
+    setDrillBusy(true);
+    setDrillError(null);
+    try {
+      let nextView: GraphView;
+      if (node.kind === "class") {
+        nextView = "function";
+      } else {
+        // Modules: enter class view, but a module with functions and no
+        // classes goes straight to function view. The check uses a real
+        // scoped response — nothing is inferred client-side.
+        const probe = await getGraph(analysisId, {
+          view: "class",
+          focusNodeId: node.id,
+          nodeKinds: filters.nodeKinds,
+          edgeKinds: filters.edgeKinds,
+          limit: filters.limit,
+        });
+        nextView = probe.nodes.some((candidate) => candidate.kind === "class")
+          ? "class"
+          : "function";
+      }
+      applyScopeStep({
+        view: nextView,
+        focusNodeId: node.id,
+        label: node.qualified_name,
+      });
+    } catch (cause) {
+      setDrillError(graphLoadError(cause));
+    } finally {
+      setDrillBusy(false);
+    }
+  };
+
+  const goBackTo = React.useCallback(
+    (index: number) => {
+      setScopeTrail((trail) => {
+        const next = trail.slice(0, index + 1);
+        setFilters((current) => ({
+          ...current,
+          view: next[next.length - 1].view,
+          focusNodeId: next[next.length - 1].focusNodeId,
+        }));
+        return next;
+      });
+    },
+    []
+  );
 
   const mergeGraphResponse = React.useCallback((response: GraphResponse) => {
     setExtraNodes((current) => {
@@ -151,6 +297,8 @@ export function GraphWorkspace({
     for (const node of visibleNodes) map.set(node.id, node);
     return map;
   }, [visibleNodes]);
+
+  const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null;
 
   // ---- selection -------------------------------------------------------------
   const selectNode = React.useCallback((nodeId: string | null) => {
@@ -290,6 +438,11 @@ export function GraphWorkspace({
         </Button>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="ghost" size="sm">
+            <Link href={`/projects/${projectId}/overview?analysis=${analysisId}`}>
+              Analysis overview
+            </Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm">
             <Link href={`/projects/${projectId}/review?analysis=${analysisId}`}>
               Review changes &amp; reports
             </Link>
@@ -313,7 +466,86 @@ export function GraphWorkspace({
         </p>
       </div>
 
-      <GraphFilterControls filters={filters} onChange={setFilters} />
+      <GraphFilterControls filters={filters} onChange={handleFilterChange} />
+
+      {/* Scope breadcrumbs + back action (progressive navigation). */}
+      <nav aria-label="Graph scope">
+        <ol className="flex flex-wrap items-center gap-1 text-sm">
+          {scopeTrail.map((step, index) => {
+            const isCurrent = index === scopeTrail.length - 1;
+            return (
+              <li key={`${step.view}-${step.focusNodeId ?? "root"}-${index}`} className="flex items-center gap-1">
+                {index > 0 ? (
+                  <span aria-hidden="true" className="text-muted-foreground">
+                    /
+                  </span>
+                ) : null}
+                {isCurrent ? (
+                  <span aria-current="page" className="font-medium" title={step.label}>
+                    {step.label}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="rounded px-1 text-muted-foreground underline-offset-2 hover:underline"
+                    onClick={() => goBackTo(index)}
+                  >
+                    {step.label}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
+
+      {scopeTrail.length > 1 ? (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => goBackTo(scopeTrail.length - 2)}
+          className="max-w-fit"
+        >
+          <ArrowLeft aria-hidden="true" className="size-4" />
+          Back to {scopeTrail[scopeTrail.length - 2].label}
+        </Button>
+      ) : null}
+
+      {/* Drill-down action for the selected module/class. */}
+      {selectedNode ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void drillIntoSelected()}
+            disabled={drillBusy}
+            title={
+              selectedNode.kind === "module"
+                ? "Show this module's classes (or functions) in a scoped view"
+                : selectedNode.kind === "class"
+                  ? "Show this class's methods and nested functions in a scoped view"
+                  : "Only modules and classes can be drilled into"
+            }
+          >
+            {drillBusy
+              ? "Loading scope…"
+              : selectedNode.kind === "class"
+                ? `Drill into class ${selectedNode.qualified_name}`
+                : `Drill into module ${selectedNode.qualified_name}`}
+          </Button>
+          {base.data?.scope ? (
+            <p className="text-xs text-muted-foreground">
+              Current scope: <code>{base.data.scope.qualified_name}</code> ({filters.view}{" "}
+              view)
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {drillError ? (
+        <p role="alert" className="text-sm text-destructive">
+          {drillError}
+        </p>
+      ) : null}
 
       <GraphSearch analysisId={analysisId} onPick={(symbolId) => selectNode(symbolId)} />
 
@@ -441,6 +673,7 @@ export function GraphWorkspace({
             onExpandDirectionChange={setExpandDirection}
             onSelectNode={(nodeId) => selectNode(nodeId)}
             onSelectEdge={(edgeId) => selectEdge(edgeId)}
+            onSelectSource={handleSelectSource}
           />
           {neighbors.error ? (
             <Card role="alert" className="border-destructive/40">
@@ -466,6 +699,7 @@ export function GraphWorkspace({
           edge={selectedEdge}
           nodeById={nodeById}
           onSelectNode={(nodeId) => selectNode(nodeId)}
+          onSelectSource={handleSelectSource}
         />
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -485,7 +719,19 @@ export function GraphWorkspace({
         nodeById={nodeById}
         onSelectNode={selectNode}
         onSelectEdge={selectEdge}
+        onSelectSource={handleSelectSource}
         onHighlightChange={handleImpactHighlightChange}
+      />
+
+      {/* Source evidence drawer (Upgrade 1, Phase 5): opened from node
+          relationship lists, edge evidence, or impact path steps. Closing
+          returns to the exact graph context the user left. */}
+      <SourceEvidenceDrawer
+        open={sourceOpen}
+        target={sourceTarget}
+        analysisId={analysisId}
+        githubProvenance={githubProvenance}
+        onClose={() => setSourceOpen(false)}
       />
     </div>
   );
@@ -493,3 +739,10 @@ export function GraphWorkspace({
 
 /** Stable empty array for optional impact-highlight props. */
 const EMPTY_IDS: readonly string[] = [];
+
+/** One step of the progressive-navigation scope trail. */
+interface ScopeStep {
+  view: GraphView;
+  focusNodeId: string | null;
+  label: string;
+}
