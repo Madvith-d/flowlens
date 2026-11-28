@@ -2,7 +2,7 @@
 
 Revision ID: a9c4d1e2b3f5
 Revises: f7a3b9c1d204
-Create Date: 2026-12-04 10:00:00.000000
+Create Date: 2026-11-28 10:00:00.000000
 
 Upgrade 1 (Explainable Analysis) exposes exact resolution statistics on the
 analysis overview. Unresolved/ambiguous occurrence counters already exist;

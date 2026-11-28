@@ -129,7 +129,7 @@ export function AnalysisOverview({
             <ArchitectureSummary
               projectId={projectId}
               analysisId={analysisId}
-              topModules={overview.data.top_modules}
+              moduleEdges={overview.data.module_edges}
             />
             <DependencyBreakdown
               breakdown={overview.data.dependency_breakdown}

@@ -64,10 +64,22 @@ def upload_graph_project(client):
 def graph_fixture(auth_client):
     analysis = upload_graph_project(auth_client)
     graph = auth_client.get(
-        f"/api/v1/analyses/{analysis['id']}/graph", headers=GRAPH_HEADERS
+        f"/api/v1/analyses/{analysis['id']}/graph",
+        params={"view": "function"},
+        headers=GRAPH_HEADERS,
     )
     assert graph.status_code == 200, graph.text
     return analysis, graph.json()
+
+
+def test_graph_defaults_to_module_view(auth_client):
+    """Module-first: the graph endpoint defaults to the module view."""
+    analysis = upload_graph_project(auth_client)
+    payload = auth_client.get(
+        f"/api/v1/analyses/{analysis['id']}/graph", headers=GRAPH_HEADERS
+    ).json()
+    assert payload["view"] == "module"
+    assert {node["kind"] for node in payload["nodes"]} == {"module"}
 
 
 def test_graph_requires_auth(client):
@@ -197,10 +209,12 @@ def test_graph_module_and_class_views(auth_client):
 def test_graph_kind_filters(auth_client):
     analysis, _ = graph_fixture(auth_client)
     base = f"/api/v1/analyses/{analysis['id']}/graph"
-    modules_only = auth_client.get(base, params={"node_kinds": "module"}, headers=GRAPH_HEADERS).json()
+    modules_only = auth_client.get(
+        base, params={"view": "function", "node_kinds": "module"}, headers=GRAPH_HEADERS
+    ).json()
     assert {node["kind"] for node in modules_only["nodes"]} == {"module"}
     edges_only_contains = auth_client.get(
-        base, params={"edge_kinds": "CONTAINS"}, headers=GRAPH_HEADERS
+        base, params={"view": "function", "edge_kinds": "CONTAINS"}, headers=GRAPH_HEADERS
     ).json()
     assert {edge["kind"] for edge in edges_only_contains["edges"]} == {"CONTAINS"}
     no_contains = auth_client.get(
@@ -228,7 +242,9 @@ def test_graph_node_limit_truncates(auth_client):
 def test_node_detail(auth_client):
     analysis, _ = graph_fixture(auth_client)
     graph = auth_client.get(
-        f"/api/v1/analyses/{analysis['id']}/graph", headers=GRAPH_HEADERS
+        f"/api/v1/analyses/{analysis['id']}/graph",
+        params={"view": "function"},
+        headers=GRAPH_HEADERS,
     ).json()
     target = next(node for node in graph["nodes"] if node["qualified_name"] == "app.service:helper")
     detail = auth_client.get(
@@ -255,14 +271,16 @@ def test_node_not_found(auth_client):
 def test_neighbors_bounded(auth_client):
     analysis, _ = graph_fixture(auth_client)
     graph = auth_client.get(
-        f"/api/v1/analyses/{analysis['id']}/graph", headers=GRAPH_HEADERS
+        f"/api/v1/analyses/{analysis['id']}/graph",
+        params={"view": "function"},
+        headers=GRAPH_HEADERS,
     ).json()
     nodes = {node["qualified_name"]: node for node in graph["nodes"]}
     target = nodes["app.service:helper"]
 
     upstream = auth_client.get(
         f"/api/v1/analyses/{analysis['id']}/nodes/{target['id']}/neighbors",
-        params={"direction": "upstream", "depth": 1},
+        params={"view": "function", "direction": "upstream", "depth": 1},
         headers=GRAPH_HEADERS,
     )
     assert upstream.status_code == 200
@@ -274,7 +292,7 @@ def test_neighbors_bounded(auth_client):
     # limit=1 truncates and reports it.
     limited = auth_client.get(
         f"/api/v1/analyses/{analysis['id']}/nodes/{target['id']}/neighbors",
-        params={"direction": "upstream", "depth": 1, "limit": 1},
+        params={"view": "function", "direction": "upstream", "depth": 1, "limit": 1},
         headers=GRAPH_HEADERS,
     )
     assert limited.json()["truncated"] is True
@@ -287,6 +305,65 @@ def test_neighbors_bounded(auth_client):
         ).status_code
         == 400
     )
+
+
+def test_neighbors_view_granularity(auth_client):
+    """View-aware neighborhoods: a module-level query serves module nodes
+    only — selecting a module never merges function-level nodes into the
+    module view (Upgrade 1 regression guard)."""
+    analysis, _ = graph_fixture(auth_client)
+    base = f"/api/v1/analyses/{analysis['id']}/graph"
+    module_view = auth_client.get(
+        base, params={"view": "module"}, headers=GRAPH_HEADERS
+    ).json()
+    modules = {node["qualified_name"]: node for node in module_view["nodes"]}
+    app_main = modules["app.main"]
+
+    payload = auth_client.get(
+        f"/api/v1/analyses/{analysis['id']}/nodes/{app_main['id']}/neighbors",
+        params={"view": "module", "direction": "downstream", "depth": 1},
+        headers=GRAPH_HEADERS,
+    ).json()
+    assert payload["view"] == "module"
+    # Only module nodes are served — no function/class/method leakage.
+    assert {node["kind"] for node in payload["nodes"]} == {"module"}
+    qnames = {node["qualified_name"] for node in payload["nodes"]}
+    assert "app.main" in qnames
+    # app.main's symbols import and call app.service, so the module appears
+    # as a module-level neighbor with collapsed module→module edges.
+    assert "app.service" in qnames
+    edge_kinds = {edge["kind"] for edge in payload["edges"]}
+    assert edge_kinds <= {"CALLS", "IMPORTS", "INHERITS", "REFERENCES"}
+    assert "CONTAINS" not in edge_kinds
+    lookup = {node["id"]: node["qualified_name"] for node in payload["nodes"]}
+    served_pairs = {
+        (lookup[edge["source"]], lookup[edge["target"]]) for edge in payload["edges"]
+    }
+    assert ("app.main", "app.service") in served_pairs
+
+    # Symbol-level expansion still works when explicitly requested.
+    function_view = auth_client.get(
+        base, params={"view": "function"}, headers=GRAPH_HEADERS
+    ).json()
+    helper = next(
+        node for node in function_view["nodes"] if node["qualified_name"] == "app.service:helper"
+    )
+    fn_payload = auth_client.get(
+        f"/api/v1/analyses/{analysis['id']}/nodes/{helper['id']}/neighbors",
+        params={"view": "function", "direction": "upstream", "depth": 1},
+        headers=GRAPH_HEADERS,
+    ).json()
+    assert fn_payload["view"] == "function"
+    assert "app.main:main" in {node["qualified_name"] for node in fn_payload["nodes"]}
+
+    # Invalid view values are rejected with the stable envelope.
+    rejected = auth_client.get(
+        f"/api/v1/analyses/{analysis['id']}/nodes/{helper['id']}/neighbors",
+        params={"view": "nonsense"},
+        headers=GRAPH_HEADERS,
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_graph_ownership_isolated(auth_client):
@@ -318,7 +395,9 @@ def test_graph_ownership_isolated(auth_client):
 def test_graph_unresolved_count_reported(auth_client):
     analysis, _ = graph_fixture(auth_client)
     payload = auth_client.get(
-        f"/api/v1/analyses/{analysis['id']}/graph", headers=GRAPH_HEADERS
+        f"/api/v1/analyses/{analysis['id']}/graph",
+        params={"view": "function"},
+        headers=GRAPH_HEADERS,
     ).json()
     assert payload["unresolved_count"] >= 0  # no fabrication; zero is valid
     # The run payload itself carries the exact counters.

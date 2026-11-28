@@ -516,3 +516,90 @@ and `contracts/openapi.yaml` updated for Upgrade 1; stale
   on the graph workspace to resolve GitHub provenance (two small GETs).
 - Live manual smoke testing against a real GitHub App remains outstanding
   (pre-existing caveat; mocked-provider integration tests cover the flow).
+
+---
+
+# Post-review fixes — CI, graph granularity, architecture diagram
+
+Follow-up to an external review of `9290198`; all four findings fixed and
+verified (see commands below).
+
+## P0 — GitHub Actions CI (fixed)
+
+`.github/workflows/ci.yml` previously had triggers but no `jobs:` section
+(every run failed). It now defines three jobs:
+
+- **backend** — `pip install -e ".[dev]"`, `compileall`, fresh-database
+  Alembic up/down/up, `pytest -q`.
+- **frontend** — `npm ci`, `npm run typecheck`, `npm test`, `npm run build`.
+- **contract** — `contracts/openapi.yaml` parsed and sanity-checked
+  (`yaml.safe_load`, version/paths/schemas asserted).
+
+The migration step's required settings (`DATABASE_URL`,
+`SESSION_SIGNING_SECRET`, `TOKEN_ENCRYPTION_KEY`) are provided as job env;
+the exact steps were re-verified in a clean environment locally.
+
+## P1 — Graph granularity mixing (fixed)
+
+`neighbors()` always built responses at `view="function"`, and the
+workspace fetched neighbors for any selection — so selecting a module could
+merge function-level nodes into the module view. Fixed on both sides:
+
+- `services/analysis/graph.py`: `neighbors()` takes a validated `view`
+  parameter. In module/class views the traversal seeds from the selected
+  node's view representative plus its lexical descendants (a module seeds
+  from all of its symbols), so the served neighborhood collapses back to
+  view-level nodes — one view never mixes granularities. `_neighborhood`
+  is multi-seed.
+- `GET /analyses/{id}/nodes/{node_id}/neighbors` accepts `view`
+  (contract + TS updated).
+- `graph-workspace.tsx` passes the current view to both the automatic
+  1-hop fetch and the manual expansion control.
+- Regression guards: `test_neighbors_view_granularity` (backend — a
+  module-level query serves module nodes only, with collapsed module→module
+  edges) and a workspace test asserting the neighbor request carries
+  `view=module`.
+
+## P1 — Architecture summary is now a real dependency diagram
+
+The overview backend now computes `module_edges`: aggregated cross-module
+dependency relationships (module pairs with per-kind breakdowns, internal
+relationships excluded, bounded to the top 50 pairs, deterministic order).
+Contract: `OverviewModuleEdge` schema + `module_edges` on `AnalysisOverview`
+(50 schemas total). The frontend `architecture-summary.tsx` renders a
+deterministic, cycle-safe layered SVG diagram — every arrow shows which
+module depends on which other module with the aggregated count (hover for
+the kind breakdown), and every module box deep-links into the module-level
+graph. An accessible edge list mirrors the diagram for screen readers.
+Backend test: `test_overview_module_edges`; frontend: diagram navigation
+test in `tests/analysis-overview.test.tsx`.
+
+## P2 — Backend/contract default view aligned to module
+
+`GET /analyses/{id}/graph` and the neighbors endpoint default to
+`view=module` (matching the module-first frontend); the OpenAPI contract
+documents the same default. Tests that depended on the function default now
+request it explicitly, and `test_graph_defaults_to_module_view` pins the
+new default.
+
+## P2 — Migration metadata
+
+`a9c4d1e2b3f5` carried a future-dated `Create Date` header (2026-12-04 vs
+the actual 2026-11-28); corrected in the migration file (identifier and
+chain unchanged — no database impact).
+
+## Validation (actual runs)
+
+| Command | Result |
+|---|---|
+| `backend: .venv/bin/python -m pytest -q` | 271 passed |
+| `backend: python -m compileall -q app tests alembic/versions` | clean |
+| `backend: alembic up/down/up on a fresh DB (clean env)` | clean |
+| `frontend: npm test -- --run` | 163 passed (22 files) |
+| `frontend: npm run typecheck` | clean |
+| `frontend: npm run build` | clean |
+| `contracts/openapi.yaml` | valid; 30 paths, 50 schemas |
+
+Outstanding (unchanged): the real-GitHub-App manual smoke test still
+requires live app credentials; the mocked-provider integration suites
+cover the flow until then.

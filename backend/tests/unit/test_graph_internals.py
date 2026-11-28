@@ -59,11 +59,15 @@ def test_reachable_counts_empty_graph(settings):
 def test_neighborhood_bounded_and_deterministic(settings):
     graph = nx.DiGraph([("n", "c2"), ("n", "c1"), ("c1", "d1"), ("d1", "n")])
     svc = service(settings)
-    selected = svc._neighborhood(graph, "n", "downstream", 2)
+    selected = svc._neighborhood(graph, {"n"}, "downstream", 2)
     assert set(selected) == {"c1", "c2", "d1"}
     assert selected == sorted(selected)
     # depth 1 only.
-    assert set(svc._neighborhood(graph, "n", "downstream", 1)) == {"c1", "c2"}
+    assert set(svc._neighborhood(graph, {"n"}, "downstream", 1)) == {"c1", "c2"}
     # upstream of n: d1, then c1 through d1 (c1 → d1 → n).
-    assert set(svc._neighborhood(graph, "n", "upstream", 3)) == {"d1", "c1"}
-    assert set(svc._neighborhood(graph, "n", "upstream", 1)) == {"d1"}
+    assert set(svc._neighborhood(graph, {"n"}, "upstream", 3)) == {"d1", "c1"}
+    assert set(svc._neighborhood(graph, {"n"}, "upstream", 1)) == {"d1"}
+    # Multi-seed traversal: used by view-level neighbor expansion (a module
+    # seeds from all of its symbols). Seeds are never part of the result.
+    multi = nx.DiGraph([("a", "x"), ("b", "y"), ("x", "z"), ("y", "z")])
+    assert set(svc._neighborhood(multi, {"a", "b"}, "downstream", 2)) == {"x", "y", "z"}

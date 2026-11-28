@@ -521,10 +521,14 @@ paths:
         - $ref: "#/components/parameters/PathAnalysisId"
         - in: query
           name: view
+          description: |
+            Granularity level of the subgraph. The default is `module`
+            (module-first progressive navigation); drill into a module
+            (class view) or a class (function view) via `focus_node_id`.
           schema:
             type: string
             enum: [module, class, function]
-            default: function
+            default: module
         - in: query
           name: node_kinds
           schema:
@@ -598,11 +602,21 @@ paths:
       summary: Bounded neighborhood expansion
       operationId: getNodeNeighbors
       description: |
-        Neighborhood expansion runs at symbol granularity; answers 409
-        `ANALYSIS_NOT_READY` when the analysis run has not completed.
+        Neighborhood expansion at the requested view granularity. In
+        module/class views the traversal seeds from the selected node's
+        view representative plus its lexical descendants, so the served
+        neighborhood collapses back to view-level nodes and never mixes
+        granularities. Answers 409 `ANALYSIS_NOT_READY` when the analysis
+        run has not completed.
       parameters:
         - $ref: "#/components/parameters/PathAnalysisId"
         - $ref: "#/components/parameters/PathNodeId"
+        - in: query
+          name: view
+          schema:
+            type: string
+            enum: [module, class, function]
+            default: module
         - in: query
           name: depth
           schema:
@@ -1321,7 +1335,7 @@ components:
         from stored records; `dependencies` counts real dependency edges only
         (structural CONTAINS is never counted), and `resolution` carries the
         exact resolver occurrence counters.
-      required: [analysis_id, project, summary, dependency_breakdown, resolution, hotspots, top_modules, diagnostics]
+      required: [analysis_id, project, summary, dependency_breakdown, resolution, hotspots, top_modules, module_edges, diagnostics]
       properties:
         analysis_id:
           $ref: "#/components/schemas/ObjectId"
@@ -1396,6 +1410,14 @@ components:
           description: Modules ranked by cross-module dependency relationships (bounded to 10).
           items:
             $ref: "#/components/schemas/OverviewModule"
+        module_edges:
+          type: array
+          description: |
+            Aggregated cross-module dependency relationships — which module
+            depends on which other module — computed from real dependency
+            edges only and bounded to the top 50 module pairs.
+          items:
+            $ref: "#/components/schemas/OverviewModuleEdge"
         diagnostics:
           type: object
           required: [syntax_errors, warnings]
@@ -1404,6 +1426,36 @@ components:
               type: integer
             warnings:
               type: integer
+    OverviewModuleEdge:
+      type: object
+      description: |
+        One aggregated cross-module dependency relationship. `dependency_count`
+        sums the real dependency edges between symbols of the two modules
+        (internal, same-module relationships are excluded); `kinds` breaks
+        that count down by edge kind.
+      required:
+        - source_module_id
+        - target_module_id
+        - source_qualified_name
+        - target_qualified_name
+        - dependency_count
+        - kinds
+      properties:
+        source_module_id:
+          type: string
+        target_module_id:
+          type: string
+        source_qualified_name:
+          type: string
+        target_qualified_name:
+          type: string
+        dependency_count:
+          type: integer
+        kinds:
+          type: object
+          description: Edge-kind counts present for this module pair.
+          additionalProperties:
+            type: integer
     OverviewHotspot:
       type: object
       required: [node_id, qualified_name, file_path, kind, in_degree, out_degree, total_degree]

@@ -32,7 +32,11 @@ def node_id_by_qname(graph_payload, qualified_name):
 
 
 def graph_of(auth_client, analysis_id):
-    response = auth_client.get(f"/api/v1/analyses/{analysis_id}/graph", headers=GRAPH_HEADERS)
+    response = auth_client.get(
+        f"/api/v1/analyses/{analysis_id}/graph",
+        params={"view": "function"},
+        headers=GRAPH_HEADERS,
+    )
     assert response.status_code == 200
     return response.json()
 

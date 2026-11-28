@@ -331,14 +331,20 @@ export function GraphWorkspace({
     if (nodeDetail.data) mergeNode(nodeDetail.data);
   }, [nodeDetail.data, mergeNode]);
 
-  // On selection, fetch 1-hop neighbors so callers/callees exist regardless
-  // of what the filtered base graph included.
+  // On selection, fetch 1-hop neighbors at the current view granularity so
+  // callers/callees exist regardless of the filtered base graph. The
+  // backend collapses module/class queries back to view-level nodes, so the
+  // merge never mixes granularities into the visible graph.
   const neighbors = useAsync(
     () =>
       selectedNodeId
-        ? getNodeNeighbors(analysisId, selectedNodeId, { depth: 1, direction: "both" })
+        ? getNodeNeighbors(analysisId, selectedNodeId, {
+            view: filters.view,
+            depth: 1,
+            direction: "both",
+          })
         : Promise.resolve(null as GraphResponse | null),
-    [selectedNodeId]
+    [selectedNodeId, filters.view]
   );
 
   React.useEffect(() => {
@@ -360,6 +366,7 @@ export function GraphWorkspace({
     setExpandError(null);
     try {
       const response = await getNodeNeighbors(analysisId, selectedNodeId, {
+        view: filters.view,
         depth: expandDepth,
         direction: expandDirection,
       });

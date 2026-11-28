@@ -69,7 +69,9 @@ def impact(client, analysis_id, target_ids, direction="both", max_depth=3):
 
 def node_id_by_qname(client, analysis_id, qualified_name):
     graph = client.get(
-        f"/api/v1/analyses/{analysis_id}/graph", headers=STEPS_HEADERS
+        f"/api/v1/analyses/{analysis_id}/graph",
+        params={"view": "function"},
+        headers=STEPS_HEADERS,
     ).json()
     return next(node["id"] for node in graph["nodes"] if node["qualified_name"] == qualified_name)
 

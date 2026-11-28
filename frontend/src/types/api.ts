@@ -259,6 +259,19 @@ export interface OverviewModule {
   total: number;
 }
 
+/**
+ * `OverviewModuleEdge` schema — one aggregated cross-module dependency
+ * relationship (module pair), with a per-kind breakdown.
+ */
+export interface OverviewModuleEdge {
+  source_module_id: string;
+  target_module_id: string;
+  source_qualified_name: string;
+  target_qualified_name: string;
+  dependency_count: number;
+  kinds: Partial<Record<EdgeKind, number>>;
+}
+
 /** `AnalysisOverview` schema — `GET /analyses/{analysis_id}/overview`. */
 export interface AnalysisOverview {
   analysis_id: ObjectId;
@@ -294,6 +307,7 @@ export interface AnalysisOverview {
   hotspots: OverviewHotspot[];
   /** Bounded to 10 entries. */
   top_modules: OverviewModule[];
+  module_edges: OverviewModuleEdge[];
   diagnostics: {
     syntax_errors: number;
     warnings: number;

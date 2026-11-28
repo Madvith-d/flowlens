@@ -191,6 +191,7 @@ class AnalysisGraphService:
         analysis_id: str,
         node_id: str,
         *,
+        view: str = "module",
         depth: int,
         direction: str,
         limit: int,
@@ -200,26 +201,41 @@ class AnalysisGraphService:
         by_id = {symbol.id: symbol for symbol in symbols}
         if node_id not in by_id:
             raise NODE_NOT_FOUND
+        if view not in GRAPH_VIEWS:
+            raise INVALID_GRAPH_QUERY
         if direction not in ("upstream", "downstream", "both"):
             raise INVALID_GRAPH_QUERY
         depth = max(1, min(int(depth), NEIGHBOR_DEPTH_MAX))
         limit = max(1, min(int(limit), NEIGHBOR_LIMIT_MAX))
         stored = self._stored_edges(run.id)
         graph = self._dependency_nx(symbols, stored)
-        selected = self._neighborhood(graph, node_id, direction, depth)
+
+        # Seed the traversal at the requested granularity. In module/class
+        # views the seeds are the selected node's view representative plus
+        # its lexical descendants, so e.g. a module-level query expands from
+        # every symbol in the module and the served neighborhood collapses
+        # back to module nodes — one view never mixes granularities.
+        if view == "function":
+            seeds = {node_id}
+        else:
+            module_ids = self._module_ids(symbols)
+            representative = self._representative(by_id[node_id], by_id, view, module_ids)
+            seeds = {representative.id} | self._descendant_ids(symbols, representative.id)
+
+        selected = set(self._neighborhood(graph, seeds, direction, depth))
         truncated = len(selected) > limit
         selected = set(sorted(selected)[:limit])
-        selected.add(node_id)
+        selected |= seeds
         selected_symbols = [by_id[n] for n in selected]
         return self._build_response(
             run,
             selected_symbols,
             stored,
-            view="function",
+            view=view,
             node_kinds=[],
             edge_kinds=[],
             limit=max(limit + 1, len(selected_symbols)),
-            seeds={node_id},
+            seeds=seeds,
             direction=direction,
             depth=depth,
             truncated=truncated,
@@ -577,13 +593,14 @@ class AnalysisGraphService:
     def _neighborhood(
         self,
         graph: nx.DiGraph,
-        node_id: str,
+        seeds: set[str],
         direction: str,
         depth: int,
     ) -> list[str]:
-        """Deterministic BFS (sorted frontiers, visited-set cycle protection)."""
-        visited: set[str] = {node_id}
-        frontier = {node_id}
+        """Deterministic BFS over multiple seeds (sorted frontiers, visited-set
+        cycle protection). Returns the discovered neighbors, never the seeds."""
+        visited: set[str] = set(seeds)
+        frontier = set(seeds)
         for _ in range(depth):
             next_frontier: set[str] = set()
             for current in frontier:
@@ -596,8 +613,7 @@ class AnalysisGraphService:
                 break
             visited |= next_frontier
             frontier = next_frontier
-        visited.discard(node_id)
-        return sorted(visited)
+        return sorted(visited - seeds)
 
     # -------------------------------------------------------------- payloads
     def _coverage_status(self, analysis_id: str) -> dict[str, str]:

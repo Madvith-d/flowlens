@@ -290,3 +290,30 @@ describe("progressive graph navigation", () => {
     );
   });
 });
+
+describe("neighborhood granularity (Upgrade 1 regression guard)", () => {
+  it("requests neighbors at the current view so module selection never merges function nodes", async () => {
+    fetchMock.mockImplementation(scopedGraphHandler());
+
+    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    const user = userEvent.setup();
+
+    // Select the module in the default module view.
+    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+    const nodesTable = await screen.findByRole("table", { name: /graph nodes/i });
+    await user.click(within(nodesTable).getAllByText("app.core")[0]);
+
+    // The neighbor request carries the module view: the backend collapses
+    // the neighborhood back to module nodes, so no function-level node can
+    // leak into the module-level graph.
+    await waitFor(() => {
+      const neighborCalls = fetchMock.mock.calls
+        .map(([url]) => new URL(String(url)))
+        .filter((url) => url.pathname.includes("/neighbors"));
+      expect(neighborCalls.length).toBeGreaterThan(0);
+      expect(neighborCalls[neighborCalls.length - 1].searchParams.get("view")).toBe(
+        "module"
+      );
+    });
+  });
+});

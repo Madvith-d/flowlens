@@ -233,3 +233,30 @@ def test_overview_empty_repository(auth_client):
     assert payload["top_modules"] == []
     assert payload["resolution"] == {"resolved": 0, "unresolved": 0, "ambiguous": 0}
     assert payload["diagnostics"]["warnings"] >= 1  # NO_PYTHON_FILES
+
+
+def test_overview_module_edges(auth_client):
+    """The overview exposes aggregated module→module dependency edges for the
+    architecture diagram: per-kind breakdowns, deterministic order, and no
+    internal (same-module) pairs."""
+    analysis, body = overview_fixture(auth_client)
+    edges = body["module_edges"]
+    assert edges, "the fixture has cross-module relationships"
+    pair = {
+        (e["source_qualified_name"], e["target_qualified_name"]): e for e in edges
+    }
+    main_service = pair[("app.main", "app.service")]
+    assert main_service["source_module_id"]
+    assert main_service["target_module_id"]
+    assert main_service["dependency_count"] >= 2
+    assert main_service["kinds"]["IMPORTS"] >= 1
+    assert main_service["kinds"]["CALLS"] >= 1
+    assert pair[("app.extra", "app.service")]["dependency_count"] >= 1
+    # Never a same-module pair.
+    assert all(e["source_module_id"] != e["target_module_id"] for e in edges)
+    # Deterministic order: descending count, then names.
+    keys = [
+        (-e["dependency_count"], e["source_qualified_name"], e["target_qualified_name"])
+        for e in edges
+    ]
+    assert keys == sorted(keys)

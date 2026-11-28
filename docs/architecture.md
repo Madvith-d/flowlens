@@ -60,7 +60,9 @@ changing the analysis algorithms:
   `resolved_reference_count` was added — migration `a9c4d1e2b3f5` —
   because only unresolved/ambiguous were previously stored), top-10
   dependency hotspots by degree, top modules by cross-module dependency
-  count, and diagnostics. Ownership and completion are enforced; empty
+  count, aggregated module-to-module `module_edges` (bounded to the top
+  50 pairs, per-kind breakdowns) for the architecture diagram, and
+  diagnostics. Ownership and completion are enforced; empty
   repositories return zeroes, not errors.
 - **Scoped graph navigation** (`graph.py`, `focus_node_id` on
   `GET /analyses/{id}/graph`). The scoped response serves the focus
@@ -69,7 +71,11 @@ changing the analysis algorithms:
   identifying the focus. Without the parameter the historical full-view
   response is unchanged. The frontend defaults to the module view and
   navigates Repository → module → class → function with breadcrumbs and a
-  back action.
+  back action. Neighborhood expansion
+  (`GET /analyses/{id}/nodes/{node_id}/neighbors`) is view-aware too: in
+  module/class views the traversal seeds from the selected node's view
+  representative plus its lexical descendants and collapses back to
+  view-level nodes, so one view never mixes granularities.
 - **Complete impact path steps** (`impact.py`). Paths keep their `edges`
   ID array (used for graph highlighting) and gain a `steps` array with
   per-hop symbol ids/names, relationship kind, and the representative

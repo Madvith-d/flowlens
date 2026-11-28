@@ -72,6 +72,24 @@ function overviewFixture(): AnalysisOverviewData {
         total: 5,
       },
     ],
+    module_edges: [
+      {
+        source_module_id: "mod-main",
+        target_module_id: "mod-service",
+        source_qualified_name: "app.main",
+        target_qualified_name: "app.service",
+        dependency_count: 3,
+        kinds: { CALLS: 2, IMPORTS: 1 },
+      },
+      {
+        source_module_id: "mod-service",
+        target_module_id: "mod-models",
+        source_qualified_name: "app.service",
+        target_qualified_name: "app.models",
+        dependency_count: 1,
+        kinds: { IMPORTS: 1 },
+      },
+    ],
     diagnostics: { syntax_errors: 0, warnings: 1 },
   };
 }
@@ -183,15 +201,37 @@ describe("analysis overview", () => {
     );
   });
 
-  it("navigates from the architecture summary to the module graph", async () => {
+  it("renders the module dependency diagram with navigable module boxes", async () => {
     fetchMock.mockResolvedValue(json(overviewFixture()));
 
     renderOverview();
-    const link = await screen.findByRole("link", { name: "Open in graph" });
-    expect(link).toHaveAttribute(
+    // The diagram itself renders from the API's aggregated module edges.
+    expect(await screen.findByTestId("module-dependency-diagram")).toBeInTheDocument();
+
+    // Each module box deep-links into the module-level graph.
+    const mainLink = screen.getByRole("link", {
+      name: "Open app.main in the dependency graph",
+    });
+    expect(mainLink).toHaveAttribute(
+      "href",
+      "/projects/p1/graph?analysis=a1&view=module&node=mod-main"
+    );
+    const serviceLink = screen.getByRole("link", {
+      name: "Open app.service in the dependency graph",
+    });
+    expect(serviceLink).toHaveAttribute(
       "href",
       "/projects/p1/graph?analysis=a1&view=module&node=mod-service"
     );
+
+    // The accessible edge list states which module depends on which other
+    // module, with the aggregated counts and kind breakdowns.
+    expect(
+      screen.getByText(/app\.main depends on app\.service \(3 relationships: CALLS 2, IMPORTS 1\)/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/app\.service depends on app\.models \(1 relationship: IMPORTS 1\)/i)
+    ).toBeInTheDocument();
   });
 
   it("shows a loading skeleton and then an error state with retry", async () => {
@@ -224,6 +264,7 @@ describe("analysis overview", () => {
     };
     empty.hotspots = [];
     empty.top_modules = [];
+    empty.module_edges = [];
     fetchMock.mockResolvedValue(json(empty));
 
     renderOverview();

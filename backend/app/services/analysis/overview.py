@@ -35,7 +35,9 @@ logger = logging.getLogger("flowlens.overview")
 
 OVERVIEW_HOTSPOT_LIMIT = 10
 OVERVIEW_TOP_MODULE_LIMIT = 10
+OVERVIEW_MODULE_EDGE_LIMIT = 50
 SYMBOL_KIND_ORDER = ("module", "class", "function", "method")
+EDGE_KIND_ORDER = ("CALLS", "IMPORTS", "INHERITS", "REFERENCES")
 
 INVALID_OVERVIEW_QUERY = ApiError(
     status_code=400,
@@ -101,6 +103,7 @@ class AnalysisOverviewService:
         by_id = {symbol.id: symbol for symbol in symbols}
         hotspots = self._hotspots(by_id, edges)
         top_modules = self._top_modules(by_id, symbols, edges)
+        module_edges = self._module_edges(by_id, symbols, edges)
 
         summary_diagnostics = self._diagnostics.summary(run.id)
         severity_counts = self._diagnostics.severity_counts(run.id)
@@ -130,6 +133,7 @@ class AnalysisOverviewService:
             },
             "hotspots": hotspots,
             "top_modules": top_modules,
+            "module_edges": module_edges,
             "diagnostics": {
                 "syntax_errors": summary_diagnostics.get("syntax_errors", 0),
                 "warnings": severity_counts.get("warning", 0),
@@ -221,3 +225,54 @@ class AnalysisOverviewService:
             key=lambda item: (-item["total"], item["qualified_name"], item["node_id"])
         )
         return candidates[:OVERVIEW_TOP_MODULE_LIMIT]
+
+    def _module_edges(self, by_id: dict, symbols: list, edges: list) -> list[dict]:
+        """Aggregated cross-module dependency relationships (module pairs).
+
+        Each stored dependency edge between symbols of two *different*
+        modules aggregates onto that module pair with a per-kind breakdown,
+        so the overview can draw which module depends on which other module.
+        Internal relationships are excluded; results are bounded and
+        deterministically ordered by descending relationship count.
+        """
+        module_by_file = {symbol.file_path: symbol for symbol in symbols if symbol.kind == "module"}
+        pair_kinds: dict[tuple[str, str], dict[str, int]] = {}
+        for edge in edges:
+            source = by_id.get(edge.source_id)
+            target = by_id.get(edge.target_id)
+            if source is None or target is None:
+                continue
+            source_module = module_by_file.get(source.file_path)
+            target_module = module_by_file.get(target.file_path)
+            if source_module is None or target_module is None:
+                continue
+            if source_module.id == target_module.id:
+                continue  # internal relationship — never a cross-module edge
+            key = (source_module.id, target_module.id)
+            kinds = pair_kinds.setdefault(key, {})
+            kinds[edge.kind] = kinds.get(edge.kind, 0) + 1
+
+        candidates: list[dict] = []
+        for (source_module_id, target_module_id), kinds in pair_kinds.items():
+            source_module = by_id.get(source_module_id)
+            target_module = by_id.get(target_module_id)
+            if source_module is None or target_module is None:
+                continue
+            candidates.append(
+                {
+                    "source_module_id": source_module_id,
+                    "target_module_id": target_module_id,
+                    "source_qualified_name": source_module.qualified_name,
+                    "target_qualified_name": target_module.qualified_name,
+                    "dependency_count": sum(kinds.values()),
+                    "kinds": {kind: kinds[kind] for kind in EDGE_KIND_ORDER if kind in kinds},
+                }
+            )
+        candidates.sort(
+            key=lambda item: (
+                -item["dependency_count"],
+                item["source_qualified_name"],
+                item["target_qualified_name"],
+            )
+        )
+        return candidates[:OVERVIEW_MODULE_EDGE_LIMIT]

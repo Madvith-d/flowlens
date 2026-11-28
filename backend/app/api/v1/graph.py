@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/v1", tags=["graph"])
 @router.get("/analyses/{analysis_id}/graph")
 def get_graph(
     analysis_id: str,
-    view: str = Query("function", pattern="^(module|class|function)$"),
+    view: str = Query("module", pattern="^(module|class|function)$"),
     node_kinds: list[str] | None = Query(None),
     edge_kinds: list[str] | None = Query(None),
     limit: int = Query(500, ge=1, le=2000),
@@ -28,6 +28,7 @@ def get_graph(
 ):
     """Bounded, filtered subgraph. `truncated` reports server-side limits.
 
+    The default view is `module` (module-first progressive navigation);
     `focus_node_id` (optional) scopes the response to that symbol and its
     lexical descendants at the requested view level, plus their direct
     dependency partners as context. Without it the full view graph is
@@ -59,17 +60,24 @@ def get_node(
 def get_node_neighbors(
     analysis_id: str,
     node_id: str,
+    view: str = Query("module", pattern="^(module|class|function)$"),
     depth: int = Query(1, ge=1, le=3),
     direction: str = Query("both", pattern="^(upstream|downstream|both)$"),
     limit: int = Query(100, ge=1, le=500),
     user=Depends(get_current_user),
     bundle=Depends(get_graph_bundle),
 ):
-    """Bounded neighborhood expansion at symbol granularity."""
+    """Bounded neighborhood expansion at the requested view granularity.
+
+    In module/class views the traversal seeds from the selected node's view
+    representative plus its lexical descendants, so the served neighborhood
+    collapses back to view-level nodes and never mixes granularities.
+    """
     return bundle.service.neighbors(
         user,
         analysis_id,
         node_id,
+        view=view,
         depth=depth,
         direction=direction,
         limit=limit,

@@ -83,12 +83,13 @@ export function getNode(
 export function getNodeNeighbors(
   analysisId: string,
   nodeId: string,
-  params?: { depth?: number; direction?: ImpactDirection; limit?: number },
+  params?: { view?: GraphView; depth?: number; direction?: ImpactDirection; limit?: number },
   signal?: AbortSignal
 ): Promise<GraphResponse> {
   return apiClient.get<GraphResponse>(
     `/api/v1/analyses/${analysisId}/nodes/${encodeURIComponent(nodeId)}/neighbors`,
     {
+      view: params?.view,
       depth: params?.depth,
       direction: params?.direction,
       limit: params?.limit,

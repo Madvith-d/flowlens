@@ -35,3 +35,4 @@ storage/
 # Local secrets backups (e.g. .env.bak) and PEM keys must never be committed.
 .env.bak
 *.pem
+sample-project.zip

@@ -1,8 +1,94 @@
-# CI baseline outline.
-# Concrete backend/frontend test jobs are added from the feature branches
-# after the scaffold gate passes; root workflow changes require coordination.
 name: ci
+
 on:
   push:
     branches: [main]
   pull_request:
+
+jobs:
+  backend:
+    name: backend — compileall, migrations, pytest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install backend
+        run: pip install -e ".[dev]"
+
+      - name: Byte-compile sources
+        run: python -m compileall -q app tests alembic/versions
+
+      - name: Migrations on a fresh database (up / down / up)
+        env:
+          DATABASE_URL: sqlite:///./ci-migrate.db
+          SESSION_SIGNING_SECRET: ci-signing-secret
+          TOKEN_ENCRYPTION_KEY: ci-encryption-key
+        run: |
+          rm -f ci-migrate.db
+          python -m alembic upgrade head
+          python -m alembic downgrade -1
+          python -m alembic upgrade head
+          rm -f ci-migrate.db
+
+      - name: Backend tests
+        run: python -m pytest -q
+
+  frontend:
+    name: frontend — typecheck, tests, production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+  contract:
+    name: contract — OpenAPI validity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Validate contracts/openapi.yaml
+        run: |
+          pip install pyyaml
+          python - <<'PY'
+          import yaml
+
+          with open("contracts/openapi.yaml") as handle:
+              doc = yaml.safe_load(handle)
+
+          assert doc["openapi"].startswith("3."), "unexpected OpenAPI version"
+          assert doc["paths"], "no paths defined"
+          assert doc["components"]["schemas"], "no schemas defined"
+          print(f"openapi ok: {len(doc['paths'])} paths, {len(doc['components']['schemas'])} schemas")
+          PY
