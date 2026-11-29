@@ -24,10 +24,12 @@ workflow:
   analysis completes, the snapshot is indexed (AST-aware chunking +
   Mistral Codestral Embed embeddings in Qdrant), and natural-language
   questions are answered with hybrid retrieval (semantic + keyword +
-  dependency graph) through a bounded read-only tool-calling agent.
-  Answers stream token-by-token with citations that open the source
-  evidence viewer. Requires `MISTRAL_API_KEY` and a Qdrant instance — see
-  `docs/architecture.md` ("Ask FlowLens") for setup and operating notes.
+  dependency graph) through a bounded read-only tool-calling agent,
+  powered by LangChain's Mistral integration (ChatMistralAI +
+  MistralAIEmbeddings). Answers stream token-by-token with citations
+  that open the source evidence viewer. Requires `MISTRAL_API_KEY` and a
+  Qdrant instance — see `docs/architecture.md` ("Ask FlowLens") for
+  setup and operating notes.
 
 FlowLens never executes analyzed source code.
 

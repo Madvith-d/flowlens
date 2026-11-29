@@ -3,7 +3,7 @@
 import logging
 
 from app.core.config import Settings
-from app.services.ai.base import ChatMessage, ChatResult, ChatStream, ToolDefinition
+from app.services.ai.base import ChatMessage, ChatProvider, ChatResult, ChatStream, ToolDefinition
 from app.services.ai.exceptions import (
     ProviderAuthError,
     ProviderError,
@@ -12,7 +12,6 @@ from app.services.ai.exceptions import (
     provider_not_configured_error,
     provider_unavailable_error,
 )
-from app.services.ai.mistral_client import MistralClient
 
 logger = logging.getLogger("flowlens.ai.chat")
 
@@ -20,7 +19,7 @@ logger = logging.getLogger("flowlens.ai.chat")
 class ChatService:
     """Bounded chat-completion access for the assistant agent."""
 
-    def __init__(self, client: MistralClient, settings: Settings) -> None:
+    def __init__(self, client: ChatProvider, settings: Settings) -> None:
         self._client = client
         self._settings = settings
 

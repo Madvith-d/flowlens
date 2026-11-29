@@ -1,8 +1,8 @@
 """Provider-agnostic interfaces and message dataclasses.
 
 These types decouple the assistant agent from any concrete provider SDK.
-The Mistral implementation lives in ``mistral_client``; tests and future
-providers implement these protocols instead.
+The LangChain-backed implementation lives in ``langchain_client``; tests
+and future providers implement these protocols instead.
 """
 
 from collections.abc import Callable
@@ -72,6 +72,10 @@ class ChatStreamEvent:
 class ChatProvider(Protocol):
     """Interface for chat-completion backends."""
 
+    @property
+    def configured(self) -> bool: ...
+    """True when a provider API key is present."""
+
     def complete(
         self,
         messages: list[ChatMessage],
@@ -97,6 +101,10 @@ class ChatStream(Protocol):
 
 class EmbeddingProvider(Protocol):
     """Interface for embedding backends."""
+
+    @property
+    def configured(self) -> bool: ...
+    """True when a provider API key is present."""
 
     def embed(self, texts: list[str]) -> list[list[float]]: ...
     """Embed a bounded batch; returns vectors aligned with ``texts``."""

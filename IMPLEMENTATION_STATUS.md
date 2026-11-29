@@ -827,3 +827,67 @@ recovery, snapshot isolation (two analyses of one project never mix).
 - Indexing runs in an in-process background thread (consistent with the
   synchronous MVP analysis runner); a queue/worker can replace it later
   without contract changes.
+
+---
+
+# Ask FlowLens — Mistral provider rebuilt on LangChain (on `main`)
+
+The hand-rolled httpx Mistral client was replaced with LangChain's Mistral
+integration per the user's request (the linked doc was the JS
+`@langchain/mistralai` integration; FlowLens' provider must live in the
+Python backend so the API key never reaches the browser, so the equivalent
+Python package `langchain-mistralai` is used — same LangChain Mistral
+integration surface).
+
+## What changed
+
+- `app/services/ai/langchain_client.py` (new): `LangChainMistralClient`
+  implements the existing `ChatProvider`/`EmbeddingProvider` protocols on
+  top of `ChatMistralAI` (chat, OpenAI-format tool binding, SSE streaming,
+  built-in bounded retries, temperature 0 for deterministic grounded
+  answers) and `MistralAIEmbeddings`. FlowLens' provider-neutral
+  `ChatMessage`/`ToolDefinition`/`ChatResult` shapes are unchanged, so the
+  agent, retrieval, indexing, API, and SSE contract are untouched.
+  Provider exceptions (LangChain `MistralAI*Error`, `httpx` status/
+  transport errors) are translated to the shared `Provider*` taxonomy;
+  unknown exceptions propagate (bugs stay visible). LangChain models are
+  built lazily: `MistralAIEmbeddings` rejects a keyless construction, and
+  keyless app startup must stay dormant, not crash.
+- `app/services/ai/mistral_client.py` removed (httpx implementation
+  superseded), together with its 10 unit tests; `base.py` protocols gained
+  the `configured` property; `ChatService`/`EmbeddingService` now type
+  against the protocols.
+- `main.py` wires `LangChainMistralClient` by default; test injection
+  (`mistral_client=` fakes) unchanged.
+- `langchain-mistralai>=0.2.9` added to backend dependencies (installed:
+  1.2.0; pulls `langchain-core`).
+
+## Tests (all passing)
+
+- New `tests/unit/test_langchain_client.py` (13) + `tests/unit/fake_langchain.py`:
+  message conversion (system/user/assistant-with-tool-calls/tool),
+  OpenAI-format tool payloads, result/usage mapping, streamed token
+  deltas, fragmented tool-call argument assembly, empty-stream error,
+  auth/5xx/unknown exception mapping, embeddings delegation + error
+  mapping, lazy keyless dormancy, and a construction test pinning the
+  LangChain field names against upstream API drift.
+- `backend: pytest tests/ -q` — **316 passed** (313 − 10 removed httpx
+  tests + 13 new). Frontend untouched.
+
+## Live verification (real API key, real Qdrant)
+
+Through `LangChainMistralClient` with the configured models
+(`deepseek-v4-1-flash-1017` chat, `codestral-embed` embeddings):
+
+- chat completion, tool binding (model returned two `search_code` calls
+  with valid JSON args), streaming, and 1536-dim embeddings — all OK;
+- full backend SSE flow: agent answered a question with 3 bounded
+  `search_code` tool rounds and a cited, grounded answer.
+
+## Notes / limitations
+
+- `MistralAIEmbeddings` downloads a tokenizer from the HuggingFace Hub on
+  first use (unauthenticated request, then cached); offline first-use
+  embedding would fail. Recorded in `docs/architecture.md`.
+- Embedding dimension is unchanged (1536), so existing indexes remain
+  compatible — no re-indexing needed.

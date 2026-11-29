@@ -59,15 +59,15 @@ def create_app(
 
     setup_logging()
 
-    # Ask FlowLens providers: Mistral (chat + embeddings) and Qdrant are
-    # injectable so tests run without live external services. The API key
-    # never leaves the backend process.
+    # Ask FlowLens providers: Mistral (chat + embeddings, via LangChain) and
+    # Qdrant are injectable so tests run without live external services.
+    # The API key never leaves the backend process.
     from app.services.ai.chat import ChatService
     from app.services.ai.embeddings import EmbeddingService
-    from app.services.ai.mistral_client import MistralClient
+    from app.services.ai.langchain_client import LangChainMistralClient
     from app.services.rag.indexing_service import RagIndexingService
 
-    mistral = mistral_client or MistralClient(settings)
+    mistral = mistral_client or LangChainMistralClient(settings)
     vector_store = vector_store or _build_vector_store(settings)
     embeddings = EmbeddingService(mistral, settings)
     rag_indexing = RagIndexingService(

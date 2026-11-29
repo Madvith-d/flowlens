@@ -264,13 +264,18 @@ existing source-evidence drawer.
 
 ### Components
 
-- **AI providers** (`app/services/ai/`): a thin Mistral client over `httpx`
-  behind `ChatProvider`/`EmbeddingProvider` protocols. Chat model
-  `MISTRAL_CHAT_MODEL` (default `mistral-small-latest`), embeddings
-  `MISTRAL_EMBEDDING_MODEL` (default `codestral-embed`). Bounded retries
-  (exponential backoff) apply to 429/5xx/network/timeout only; auth errors
-  surface as 503 `AI_PROVIDER_NOT_CONFIGURED`. The API key is a server-only
-  secret and is never sent to the frontend.
+- **AI providers** (`app/services/ai/`): Mistral chat and embeddings via
+  LangChain's Mistral integration (`langchain-mistralai`: `ChatMistralAI`
+  and `MistralAIEmbeddings`) behind the `ChatProvider`/`EmbeddingProvider`
+  protocols (`langchain_client.py`). Chat model `MISTRAL_CHAT_MODEL`
+  (default `mistral-small-latest`), embeddings
+  `MISTRAL_EMBEDDING_MODEL` (default `codestral-embed`), temperature 0
+  for deterministic grounded answers. LangChain handles tool binding and
+  bounded retries; provider exceptions are translated to FlowLens'
+  `Provider*` taxonomy (auth → 503 `AI_PROVIDER_NOT_CONFIGURED`,
+  transient/5xx → retryable). The API key is a server-only secret and is
+  never sent to the frontend. Note: `MistralAIEmbeddings` fetches a
+  tokenizer from the HuggingFace Hub on first use (cached afterwards).
 - **Vector store** (`app/services/rag/vector_store/`): Qdrant behind a
   `VectorStore` protocol. One collection (`QDRANT_COLLECTION`, default
   `flowlens_code_chunks`) holds point vectors keyed by deterministic chunk
