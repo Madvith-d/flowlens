@@ -812,10 +812,14 @@ recovery, snapshot isolation (two analyses of one project never mix).
 - **Qdrant persistence across a container restart** has not been
   exercised (the named volume is configured and the live smoke test ran
   against the running container, but it was never restarted mid-test).
-- The spec §20 full acceptance scenario (index a real uploaded repository
-  through the API and hold a cited conversation against the live Mistral
-  API) has not yet been executed; the live smoke test covers the provider
-  and vector-store layers, not the complete UI journey.
+- The spec §20 acceptance scenario has now been executed live against a
+  real analysis (GitHub-imported project, 5 files): manual index start →
+  6 chunks embedded with codestral-embed (1536-dim) → a streamed,
+  cited conversation through the SSE endpoint with the real Mistral API.
+  The initial live pass exposed and fixed three provider-side defects
+  (unmigrated dev DB, agent passing tool dicts to a dataclass-typed
+  client, `with httpx.Response` in the stream iterator) — all covered by
+  regression tests now; commit `644f6ae`.
 - Qdrant cleanup for deleted analyses exists as a service method
   (`delete_for_analysis`), but FlowLens has no analysis-deletion
   endpoint today, so no route calls it; orphaned vectors are impossible
