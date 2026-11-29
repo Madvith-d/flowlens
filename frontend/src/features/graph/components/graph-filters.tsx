@@ -1,8 +1,11 @@
 "use client";
 
 import * as React from "react";
+import { SlidersHorizontal } from "lucide-react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { EdgeKind, GraphView, NodeKind } from "@/types/api";
 
 /**
@@ -15,11 +18,6 @@ import type { EdgeKind, GraphView, NodeKind } from "@/types/api";
 
 const NODE_KIND_OPTIONS: ReadonlyArray<NodeKind> = ["module", "class", "function", "method"];
 const EDGE_KIND_OPTIONS: ReadonlyArray<EdgeKind> = ["CALLS", "IMPORTS", "INHERITS", "REFERENCES", "CONTAINS"];
-const VIEW_OPTIONS: ReadonlyArray<{ value: GraphView; label: string; description: string }> = [
-  { value: "module", label: "File / module", description: "Module-level nodes (default starting level)" },
-  { value: "class", label: "Class", description: "Classes and their relations" },
-  { value: "function", label: "Function / method", description: "Functions, methods, and their relations" },
-];
 const LIMIT_OPTIONS = [100, 500, 1000, 2000] as const;
 
 export interface GraphFilterState {
@@ -40,7 +38,59 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilterState = {
   limit: 500,
 };
 
-export function GraphFilters({
+/** Number of non-default kind filters active (for the toolbar badge). */
+export function activeFilterCount(filters: GraphFilterState): number {
+  return filters.nodeKinds.length + filters.edgeKinds.length + (filters.limit !== DEFAULT_GRAPH_FILTERS.limit ? 1 : 0);
+}
+
+/** Segmented view-level control (module → class → function) for the toolbar. */
+export function GraphViewControl({
+  value,
+  onChange,
+}: {
+  value: GraphView;
+  onChange: (view: GraphView) => void;
+}) {
+  const options: ReadonlyArray<{ value: GraphView; label: string; title: string }> = [
+    { value: "module", label: "Module", title: "Module-level nodes (default starting level)" },
+    { value: "class", label: "Class", title: "Classes and their relations" },
+    { value: "function", label: "Function", title: "Functions, methods, and their relations" },
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="View level"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-md border bg-muted/50 p-0.5"
+    >
+      {options.map((option) => {
+        const active = value === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            title={option.title}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "h-8 rounded-[5px] px-3 text-sm font-medium transition-colors",
+              active
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Collapsible filters panel: node kinds, edge kinds, and the node limit.
+ * Rendered below the toolbar only while the filters disclosure is open.
+ */
+export function GraphFiltersPanel({
   filters,
   onChange,
 }: {
@@ -51,106 +101,93 @@ export function GraphFilters({
     list.includes(kind) ? list.filter((item) => item !== kind) : [...list, kind];
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Graph filters</CardTitle>
-        <CardDescription>
-          Filters are applied by the backend; results stay bounded by its limits.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <fieldset>
-          <legend className="text-sm font-medium">View level</legend>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {VIEW_OPTIONS.map((option) => (
-              <label
-                key={option.value}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm has-[:checked]:bg-accent"
-              >
-                <input
-                  type="radio"
-                  name="graph-view"
-                  value={option.value}
-                  checked={filters.view === option.value}
-                  onChange={() => onChange({ ...filters, view: option.value })}
-                />
-                <span title={option.description}>{option.label}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend className="text-sm font-medium">Node kinds</legend>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
-            {NODE_KIND_OPTIONS.map((kind) => (
-              <label key={kind} className="flex cursor-pointer items-center gap-1.5 text-sm">
-                <input
-                  type="checkbox"
-                  checked={filters.nodeKinds.includes(kind)}
-                  onChange={() =>
-                    onChange({ ...filters, nodeKinds: toggleKind(filters.nodeKinds, kind) })
-                  }
-                />
-                {kind}
-              </label>
-            ))}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Unchecked everywhere means all kinds (backend default).
-          </p>
-        </fieldset>
-
-        <fieldset>
-          <legend className="text-sm font-medium">Edge kinds</legend>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
-            {EDGE_KIND_OPTIONS.map((kind) => (
-              <label
-                key={kind}
-                className="flex cursor-pointer items-center gap-1.5 text-sm"
-                title={
-                  kind === "CONTAINS"
-                    ? "Structural containment, not a dependency"
-                    : `Include ${kind} edges`
-                }
-              >
-                <input
-                  type="checkbox"
-                  checked={filters.edgeKinds.includes(kind)}
-                  onChange={() =>
-                    onChange({ ...filters, edgeKinds: toggleKind(filters.edgeKinds, kind) })
-                  }
-                />
-                {kind}
-                {kind === "CONTAINS" ? (
-                  <span className="text-xs text-muted-foreground">(structural)</span>
-                ) : null}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <div className="max-w-48">
-          <label htmlFor="graph-limit" className="text-sm font-medium">
-            Node limit
-          </label>
-          <select
-            id="graph-limit"
-            className="mt-1 h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            value={filters.limit}
-            onChange={(event) => onChange({ ...filters, limit: Number(event.target.value) })}
-          >
-            {LIMIT_OPTIONS.map((limit) => (
-              <option key={limit} value={limit}>
-                up to {limit} nodes
-              </option>
-            ))}
-          </select>
-          <p className="mt-1 text-xs text-muted-foreground">
-            The server may still return fewer nodes; it flags truncation honestly.
-          </p>
+    <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">
+      <fieldset>
+        <legend className="text-sm font-medium">Node kinds</legend>
+        <p className="mt-0.5 text-xs text-muted-foreground">Empty selection shows all kinds.</p>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+          {NODE_KIND_OPTIONS.map((kind) => (
+            <label key={kind} className="flex cursor-pointer items-center gap-1.5 text-sm">
+              <input
+                type="checkbox"
+                checked={filters.nodeKinds.includes(kind)}
+                onChange={() => onChange({ ...filters, nodeKinds: toggleKind(filters.nodeKinds, kind) })}
+              />
+              {kind}
+            </label>
+          ))}
         </div>
-      </CardContent>
-    </Card>
+      </fieldset>
+
+      <fieldset>
+        <legend className="text-sm font-medium">Edge kinds</legend>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          CONTAINS is structural containment, not a dependency.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+          {EDGE_KIND_OPTIONS.map((kind) => (
+            <label key={kind} className="flex cursor-pointer items-center gap-1.5 text-sm">
+              <input
+                type="checkbox"
+                checked={filters.edgeKinds.includes(kind)}
+                onChange={() => onChange({ ...filters, edgeKinds: toggleKind(filters.edgeKinds, kind) })}
+              />
+              {kind}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div>
+        <label htmlFor="graph-limit" className="text-sm font-medium">
+          Node limit
+        </label>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          The server never returns more nodes than this bound.
+        </p>
+        <select
+          id="graph-limit"
+          className="mt-2 h-8 w-full max-w-40 rounded-md border border-input bg-card px-2 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          value={filters.limit}
+          onChange={(event) => onChange({ ...filters, limit: Number(event.target.value) })}
+        >
+          {LIMIT_OPTIONS.map((limit) => (
+            <option key={limit} value={limit}>
+              {limit} nodes
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** Toolbar trigger for the filters disclosure with an active-filter count. */
+export function GraphFiltersButton({
+  open,
+  activeCount,
+  onToggle,
+}: {
+  open: boolean;
+  activeCount: number;
+  onToggle: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-expanded={open}
+      aria-controls="graph-filters-panel"
+      onClick={onToggle}
+    >
+      <SlidersHorizontal aria-hidden="true" className="size-4" />
+      Filters
+      {activeCount > 0 ? (
+        <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
+          {activeCount}
+        </Badge>
+      ) : null}
+    </Button>
   );
 }

@@ -67,7 +67,7 @@ export function SourceCodeViewer({
 
   return (
     <div
-      className="overflow-x-auto rounded-md border bg-muted/30"
+      className="relative overflow-x-auto rounded-md border bg-muted/30"
       role="group"
       aria-label={`Source preview — ${startLineLabel} ${lines[0]?.line_number ?? "?"} to ${lines[lines.length - 1]?.line_number ?? "?"}`}
     >

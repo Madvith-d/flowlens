@@ -4,21 +4,21 @@
 
 @layer base {
   :root {
-    --background: 210 20% 98%;
+    --background: 220 14% 97%;
     --foreground: 215 25% 12%;
     --card: 0 0% 100%;
     --card-foreground: 215 25% 12%;
     --primary: 213 72% 42%;
     --primary-foreground: 0 0% 100%;
-    --muted: 214 16% 94%;
-    --muted-foreground: 215 12% 42%;
+    --muted: 220 14% 94%;
+    --muted-foreground: 218 11% 41%;
     --accent: 214 90% 96%;
     --accent-foreground: 213 72% 30%;
     --destructive: 0 68% 48%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 15% 88%;
+    --border: 220 13% 89%;
     --ring: 213 72% 42%;
-    --radius: 0.5rem;
+    --radius: 0.75rem;
   }
 
   * {
@@ -33,9 +33,82 @@
     @apply bg-background text-foreground font-sans;
   }
 
+  /* Browser surfaces carry the design: selection, caret, scrollbars. */
+  ::selection {
+    background: hsl(var(--primary) / 0.18);
+  }
+
+  html {
+    caret-color: hsl(var(--primary));
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(220 10% 78%) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border-radius: 8px;
+    background: hsl(220 10% 78%);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
   /* Visible keyboard focus everywhere; never color-only status. */
   :focus-visible {
     @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+
+  /* Respect reduced-motion preferences: transitions become instant. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  /*
+   * Tooltip for icon-only (collapsed) sidebar links. Pure CSS so it works
+   * without a tooltip dependency; text comes from `data-tip`.
+   */
+  .nav-tooltip {
+    @apply relative;
+  }
+  .nav-tooltip::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: calc(100% + 12px);
+    top: 50%;
+    transform: translateY(-50%);
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 50;
+    opacity: 0;
+    background: hsl(var(--foreground));
+    color: hsl(var(--background));
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    transition: opacity 150ms ease-out;
+  }
+  .nav-tooltip:hover::after,
+  .nav-tooltip:focus-visible::after {
+    opacity: 1;
   }
 }
 

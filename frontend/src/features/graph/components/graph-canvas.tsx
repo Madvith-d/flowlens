@@ -207,26 +207,61 @@ export function GraphCanvas({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => zoomBy(1.25)}>
-          <ZoomIn aria-hidden="true" className="size-4" /> Zoom in
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => zoomBy(0.8)}>
-          <ZoomOut aria-hidden="true" className="size-4" /> Zoom out
-        </Button>
-        <Button variant="outline" size="sm" onClick={fitToView}>
-          <Maximize aria-hidden="true" className="size-4" /> Fit to view
-        </Button>
-        <Button variant="outline" size="sm" onClick={resetLayout}>
-          <RotateCcw aria-hidden="true" className="size-4" /> Reset layout
-        </Button>
+      <div className="relative">
+        {/* Floating zoom controls (elevated surface over the canvas). */}
+        <div
+          role="group"
+          aria-label="Canvas zoom controls"
+          className="absolute right-2 top-2 z-10 flex flex-col gap-1 rounded-lg border bg-card/95 p-1 shadow-md backdrop-blur"
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            onClick={() => zoomBy(1.25)}
+            aria-label="Zoom in"
+            title="Zoom in"
+          >
+            <ZoomIn aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            onClick={() => zoomBy(0.8)}
+            aria-label="Zoom out"
+            title="Zoom out"
+          >
+            <ZoomOut aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            onClick={fitToView}
+            aria-label="Fit to view"
+            title="Fit to view"
+          >
+            <Maximize aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            onClick={resetLayout}
+            aria-label="Reset layout"
+            title="Reset layout"
+          >
+            <RotateCcw aria-hidden="true" className="size-4" />
+          </Button>
+        </div>
+        <div
+          ref={containerRef}
+          role="img"
+          aria-label="Interactive dependency graph canvas. The table view lists the same nodes and relationships."
+          className="h-[520px] w-full rounded-lg border bg-background xl:h-[600px]"
+        />
       </div>
-      <div
-        ref={containerRef}
-        role="img"
-        aria-label="Interactive dependency graph canvas. The table view lists the same nodes and relationships."
-        className="h-[520px] w-full rounded-md border bg-background"
-      />
       {renderError ? (
         <p role="alert" className="text-sm text-destructive">
           {renderError}

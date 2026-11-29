@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { ArrowLeft, Network, TriangleAlert } from "lucide-react";
+import { ArrowLeft, List, Table2, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -10,11 +9,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageContainer } from "@/components/layout/page-container";
+import { ProjectNavigation } from "@/components/layout/project-navigation";
 import { useAsync } from "@/lib/use-async";
+import { cn } from "@/lib/utils";
 import { getGraph, getNode, getNodeNeighbors, graphLoadError } from "@/features/graph/graph-service";
 import {
   DEFAULT_GRAPH_FILTERS,
-  GraphFilters as GraphFilterControls,
+  GraphFiltersButton,
+  GraphFiltersPanel,
+  GraphViewControl,
+  activeFilterCount,
   type GraphFilterState,
 } from "@/features/graph/components/graph-filters";
 import { GraphCanvas } from "@/features/graph/components/graph-canvas";
@@ -37,11 +42,16 @@ import type {
   GraphResponse,
   GraphView,
   ImpactDirection,
+  Project,
 } from "@/types/api";
 
 /**
- * Interactive dependency graph workspace (Phase 5B; scoped navigation in
- * Upgrade 1, Phase 2).
+ * Interactive dependency graph workspace (scoped navigation in Upgrade 1).
+ *
+ * Layout: a compact toolbar (view level, search, filters, display mode), the
+ * scope breadcrumb row, a large canvas with a contextual side panel
+ * (node/edge details and impact analysis as tabs; a drawer on narrow
+ * screens), and a status bar with visible counts and the expandable legend.
  *
  * Everything rendered comes from the graph endpoint group in the contract:
  * the filtered graph, node detail, and bounded neighbor expansion. The base
@@ -55,15 +65,16 @@ import type {
  * the backend `focus_node_id` parameter; the served scope is the server's.
  */
 export function GraphWorkspace({
+  project: projectData,
   projectId,
   analysisId,
-  projectName,
   initialView,
   initialSelectedNodeId,
 }: {
+  /** Loaded project (the shared navigation renders its identity). */
+  project: Project;
   projectId: string;
   analysisId: string;
-  projectName: string;
   /** Initial view level (e.g. from a `?view=` link); defaults to module. */
   initialView?: GraphView;
   /** Node to select once the workspace mounts (e.g. from a `?node=` link). */
@@ -73,6 +84,7 @@ export function GraphWorkspace({
     ...DEFAULT_GRAPH_FILTERS,
     view: initialView ?? DEFAULT_GRAPH_FILTERS.view,
   });
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
 
   // Scope trail for progressive navigation (breadcrumbs + back action).
   const [scopeTrail, setScopeTrail] = React.useState<ScopeStep[]>([
@@ -90,6 +102,10 @@ export function GraphWorkspace({
   const [displayMode, setDisplayMode] = React.useState<"canvas" | "table">("canvas");
   const [drillBusy, setDrillBusy] = React.useState(false);
   const [drillError, setDrillError] = React.useState<string | null>(null);
+
+  // Side panel: tab selection (details vs impact) + narrow-screen drawer.
+  const [sidePanel, setSidePanel] = React.useState<"details" | "impact">("details");
+  const [detailsDrawerOpen, setDetailsDrawerOpen] = React.useState(false);
 
   // ---- source evidence drawer (Upgrade 1, Phase 5) --------------------------
   const [sourceTarget, setSourceTarget] = React.useState<SourceEvidenceTarget | null>(null);
@@ -179,18 +195,11 @@ export function GraphWorkspace({
     setFilters((current) => ({ ...current, view: step.view, focusNodeId: step.focusNodeId }));
   }, []);
 
-  const handleFilterChange = React.useCallback(
-    (next: GraphFilterState) => {
-      if (next.view !== filters.view) {
-        // A manual view switch always starts from that view's top level.
-        setFilters({ ...next, focusNodeId: null });
-        setScopeTrail([{ view: next.view, focusNodeId: null, label: "Repository" }]);
-        return;
-      }
-      setFilters(next);
-    },
-    [filters.view]
-  );
+  const handleViewChange = React.useCallback((view: GraphView) => {
+    // A manual view switch always starts from that view's top level.
+    setFilters((current) => ({ ...current, view, focusNodeId: null }));
+    setScopeTrail([{ view, focusNodeId: null, label: "Repository" }]);
+  }, []);
 
   /** Drill into the selected module (class view) or class (function view). */
   const drillIntoSelected = async () => {
@@ -390,7 +399,7 @@ export function GraphWorkspace({
     ? visibleEdges.find((edge) => edge.id === selectedEdgeId) ?? null
     : null;
 
-  // ---- impact highlighting (Phase 6B) -----------------------------------------
+  // ---- impact highlighting -----------------------------------------
   // Published by the impact panel from real impact results; the canvas,
   // legend, and table view outline targets and direct/indirect impact.
   const [impactHighlight, setImpactHighlight] = React.useState<ImpactHighlight | null>(null);
@@ -424,7 +433,7 @@ export function GraphWorkspace({
     ? nodeDetail.data?.qualified_name ?? nodeById.get(selectedNodeId)?.qualified_name ?? null
     : null;
 
-  // Coverage overlay (Phase 7B): active when the graph reports at least one
+  // Coverage overlay: active when the graph reports at least one
   // coverage status (i.e. a Coverage.py artifact was attached to this
   // analysis). Node-level statuses still render per node.
   const coverageOverlay = React.useMemo(
@@ -434,93 +443,153 @@ export function GraphWorkspace({
 
   const totalNodes = baseGraph?.total_nodes;
   const visibleNodeCount = visibleNodes.length;
+  const filterCount = activeFilterCount(filters);
+
+  const sidePanelNode = (
+    <GraphSidePanel
+      sidePanel={sidePanel}
+      onSidePanelChange={setSidePanel}
+      hasImpactResults={impactHighlight !== null}
+      selectedNode={selectedNode}
+      selectedEdge={selectedEdge}
+      nodeDetail={nodeDetail.data}
+      nodeDetailLoading={nodeDetail.loading}
+      nodeDetailError={nodeDetail.error}
+      onRetryNodeDetail={() => {
+        setDetailNonce((nonce) => nonce + 1);
+      }}
+      edges={visibleEdges}
+      nodeById={nodeById}
+      neighborsError={neighbors.error}
+      onRetryNeighbors={neighbors.reload}
+      expandedTruncated={expandedTruncated}
+      expandBusy={expandBusy}
+      expandError={expandError}
+      onExpand={() => void expandNeighbors()}
+      expandDepth={expandDepth}
+      expandDirection={expandDirection}
+      onExpandDepthChange={setExpandDepth}
+      onExpandDirectionChange={setExpandDirection}
+      analysisId={analysisId}
+      selectedNodeId={selectedNodeId}
+      selectedQualifiedName={selectedQualifiedName}
+      onSelectNode={selectNode}
+      onSelectEdge={selectEdge}
+      onSelectSource={handleSelectSource}
+      onImpactHighlightChange={handleImpactHighlightChange}
+    />
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href={`/projects/${projectId}/workspace`}>
-            <ArrowLeft aria-hidden="true" className="size-4" /> Back to workspace
-          </Link>
-        </Button>
+    <PageContainer variant="full" className="space-y-4">
+      <ProjectNavigation project={projectData} analysisId={analysisId} />
+
+      {/* Toolbar: view level, search, filters, display mode, details drawer. */}
+      <div className="rounded-lg border bg-card p-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="ghost" size="sm">
-            <Link href={`/projects/${projectId}/overview?analysis=${analysisId}`}>
-              Analysis overview
-            </Link>
-          </Button>
-          <Button asChild variant="ghost" size="sm">
-            <Link href={`/projects/${projectId}/review?analysis=${analysisId}`}>
-              Review changes &amp; reports
-            </Link>
-          </Button>
-          <Button asChild variant="ghost" size="sm" className="-mr-2">
-            <Link href="/dashboard">All projects</Link>
+          <GraphViewControl value={filters.view} onChange={handleViewChange} />
+          <GraphSearch analysisId={analysisId} onPick={(symbolId) => selectNode(symbolId)} />
+          <GraphFiltersButton
+            open={filtersOpen}
+            activeCount={filterCount}
+            onToggle={() => setFiltersOpen((open) => !open)}
+          />
+          <div
+            role="group"
+            aria-label="Graph display mode"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-md border bg-muted/50 p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={displayMode === "canvas"}
+              title="Canvas view"
+              onClick={() => setDisplayMode("canvas")}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-[5px] px-2.5 text-sm font-medium transition-colors",
+                displayMode === "canvas"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <List aria-hidden="true" className="size-4" />
+              <span className="hidden sm:inline">Canvas</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayMode === "table"}
+              title="Table (accessible list view)"
+              onClick={() => setDisplayMode("table")}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-[5px] px-2.5 text-sm font-medium transition-colors",
+                displayMode === "table"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Table2 aria-hidden="true" className="size-4" />
+              <span className="hidden sm:inline">Table</span>
+            </button>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="xl:hidden"
+            onClick={() => setDetailsDrawerOpen(true)}
+          >
+            Details
           </Button>
         </div>
+        {filtersOpen ? (
+          <div id="graph-filters-panel" className="mt-3 border-t pt-3">
+            <GraphFiltersPanel filters={filters} onChange={setFilters} />
+          </div>
+        ) : null}
       </div>
 
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">
-          <Network aria-hidden="true" className="mr-2 inline size-5" />
-          Dependency graph — {projectName}
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Statically inferred relationships from the completed analysis.{" "}
-          <code className="text-xs" title={analysisId}>
-            analysis {analysisId.slice(0, 8)}
-          </code>
-        </p>
-      </div>
+      {/* Scope breadcrumbs + back + drill actions (progressive navigation). */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <nav aria-label="Graph scope">
+          <ol className="flex flex-wrap items-center gap-1 text-sm">
+            {scopeTrail.map((step, index) => {
+              const isCurrent = index === scopeTrail.length - 1;
+              return (
+                <li key={`${step.view}-${step.focusNodeId ?? "root"}-${index}`} className="flex items-center gap-1">
+                  {index > 0 ? (
+                    <span aria-hidden="true" className="text-muted-foreground">
+                      /
+                    </span>
+                  ) : null}
+                  {isCurrent ? (
+                    <span aria-current="page" className="font-medium" title={step.label}>
+                      {step.label}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="rounded px-1 text-muted-foreground underline-offset-2 hover:underline"
+                      onClick={() => goBackTo(index)}
+                    >
+                      {step.label}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
 
-      <GraphFilterControls filters={filters} onChange={handleFilterChange} />
+        {scopeTrail.length > 1 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => goBackTo(scopeTrail.length - 2)}
+          >
+            <ArrowLeft aria-hidden="true" className="size-4" />
+            Back to {scopeTrail[scopeTrail.length - 2].label}
+          </Button>
+        ) : null}
 
-      {/* Scope breadcrumbs + back action (progressive navigation). */}
-      <nav aria-label="Graph scope">
-        <ol className="flex flex-wrap items-center gap-1 text-sm">
-          {scopeTrail.map((step, index) => {
-            const isCurrent = index === scopeTrail.length - 1;
-            return (
-              <li key={`${step.view}-${step.focusNodeId ?? "root"}-${index}`} className="flex items-center gap-1">
-                {index > 0 ? (
-                  <span aria-hidden="true" className="text-muted-foreground">
-                    /
-                  </span>
-                ) : null}
-                {isCurrent ? (
-                  <span aria-current="page" className="font-medium" title={step.label}>
-                    {step.label}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="rounded px-1 text-muted-foreground underline-offset-2 hover:underline"
-                    onClick={() => goBackTo(index)}
-                  >
-                    {step.label}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-
-      {scopeTrail.length > 1 ? (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => goBackTo(scopeTrail.length - 2)}
-          className="max-w-fit"
-        >
-          <ArrowLeft aria-hidden="true" className="size-4" />
-          Back to {scopeTrail[scopeTrail.length - 2].label}
-        </Button>
-      ) : null}
-
-      {/* Drill-down action for the selected module/class. */}
-      {selectedNode ? (
-        <div className="flex flex-wrap items-center gap-2">
+        {selectedNode && (selectedNode.kind === "module" || selectedNode.kind === "class") ? (
           <Button
             variant="outline"
             size="sm"
@@ -529,9 +598,7 @@ export function GraphWorkspace({
             title={
               selectedNode.kind === "module"
                 ? "Show this module's classes (or functions) in a scoped view"
-                : selectedNode.kind === "class"
-                  ? "Show this class's methods and nested functions in a scoped view"
-                  : "Only modules and classes can be drilled into"
+                : "Show this class's methods and nested functions in a scoped view"
             }
           >
             {drillBusy
@@ -540,21 +607,18 @@ export function GraphWorkspace({
                 ? `Drill into class ${selectedNode.qualified_name}`
                 : `Drill into module ${selectedNode.qualified_name}`}
           </Button>
-          {base.data?.scope ? (
-            <p className="text-xs text-muted-foreground">
-              Current scope: <code>{base.data.scope.qualified_name}</code> ({filters.view}{" "}
-              view)
-            </p>
-          ) : null}
-        </div>
+        ) : null}
+      </div>
+      {base.data?.scope ? (
+        <p className="text-xs text-muted-foreground">
+          Current scope: <code>{base.data.scope.qualified_name}</code> ({filters.view} view)
+        </p>
       ) : null}
       {drillError ? (
         <p role="alert" className="text-sm text-destructive">
           {drillError}
         </p>
       ) : null}
-
-      <GraphSearch analysisId={analysisId} onPick={(symbolId) => selectNode(symbolId)} />
 
       {/* Base-graph truncation and unresolved-reference notices (server truth). */}
       {baseGraph?.truncated ? (
@@ -579,32 +643,10 @@ export function GraphWorkspace({
         </p>
       ) : null}
 
-      <fieldset className="flex flex-wrap items-center gap-2">
-        <legend className="sr-only">Graph display mode</legend>
-        <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm has-[:checked]:bg-accent">
-          <input
-            type="radio"
-            name="graph-display-mode"
-            checked={displayMode === "canvas"}
-            onChange={() => setDisplayMode("canvas")}
-          />
-          Canvas
-        </label>
-        <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-3 py-1.5 text-sm has-[:checked]:bg-accent">
-          <input
-            type="radio"
-            name="graph-display-mode"
-            checked={displayMode === "table"}
-            onChange={() => setDisplayMode("table")}
-          />
-          Table (accessible list view)
-        </label>
-      </fieldset>
-
       {base.loading ? (
         <div className="space-y-3" aria-busy="true" aria-label="Loading dependency graph">
-          <Skeleton className="h-[420px] w-full" />
-          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-[520px] w-full" />
+          <Skeleton className="h-10 w-full" />
         </div>
       ) : base.error ? (
         <ErrorState
@@ -619,120 +661,89 @@ export function GraphWorkspace({
         />
       ) : (
         <>
-          <p className="text-xs text-muted-foreground" aria-live="polite">
-            {visibleNodeCount} visible node{visibleNodeCount === 1 ? "" : "s"} ·{" "}
-            {visibleEdges.length} visible edge{visibleEdges.length === 1 ? "" : "s"}
-          </p>
-
-          {displayMode === "canvas" ? (
-            <div className="grid gap-4 xl:grid-cols-[1fr_280px]">
-              <GraphCanvas
-                nodes={visibleNodes}
-                edges={visibleEdges}
-                selectedNodeId={selectedNodeId}
-                selectedEdgeId={selectedEdgeId}
-                impactTargets={impactTargetNodeIds}
-                impactDirect={impactDirectNodeIds}
-                impactIndirect={impactIndirectNodeIds}
-                impactPathEdges={impactHighlight?.pathEdgeIds ?? EMPTY_IDS}
-                coverageOverlay={coverageOverlay}
-                onSelectNode={selectNode}
-                onSelectEdge={selectEdge}
-              />
-              <GraphLegend showImpact={impactHighlight !== null} showCoverage={coverageOverlay} />
+          <div className="flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              {displayMode === "canvas" ? (
+                <GraphCanvas
+                  nodes={visibleNodes}
+                  edges={visibleEdges}
+                  selectedNodeId={selectedNodeId}
+                  selectedEdgeId={selectedEdgeId}
+                  impactTargets={impactTargetNodeIds}
+                  impactDirect={impactDirectNodeIds}
+                  impactIndirect={impactIndirectNodeIds}
+                  impactPathEdges={impactHighlight?.pathEdgeIds ?? EMPTY_IDS}
+                  coverageOverlay={coverageOverlay}
+                  onSelectNode={selectNode}
+                  onSelectEdge={selectEdge}
+                />
+              ) : (
+                <GraphListView
+                  nodes={visibleNodes}
+                  edges={visibleEdges}
+                  selectedNodeId={selectedNodeId}
+                  selectedEdgeId={selectedEdgeId}
+                  showCoverage={coverageOverlay}
+                  impactTargets={impactHighlight ? impactTargetSet : undefined}
+                  impactDirect={impactHighlight ? impactDirectSet : undefined}
+                  impactIndirect={impactHighlight ? impactIndirectSet : undefined}
+                  onSelectNode={(id) => selectNode(id)}
+                  onSelectEdge={(id) => selectEdge(id)}
+                />
+              )}
             </div>
-          ) : (
-            <GraphListView
-              nodes={visibleNodes}
-              edges={visibleEdges}
-              selectedNodeId={selectedNodeId}
-              selectedEdgeId={selectedEdgeId}
-              showCoverage={coverageOverlay}
-              impactTargets={impactHighlight ? impactTargetSet : undefined}
-              impactDirect={impactHighlight ? impactDirectSet : undefined}
-              impactIndirect={impactHighlight ? impactIndirectSet : undefined}
-              onSelectNode={(id) => selectNode(id)}
-              onSelectEdge={(id) => selectEdge(id)}
-            />
-          )}
+
+            {/* Contextual side panel (details + impact) on wide screens. */}
+            <aside className="hidden w-[340px] shrink-0 xl:block" aria-label="Graph details">
+              {sidePanelNode}
+            </aside>
+          </div>
+
+          {/* Status bar: visible counts + expandable legend. */}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border bg-card px-3 py-2">
+            <p className="text-xs text-muted-foreground" aria-live="polite">
+              {visibleNodeCount} visible node{visibleNodeCount === 1 ? "" : "s"} ·{" "}
+              {visibleEdges.length} visible edge{visibleEdges.length === 1 ? "" : "s"}
+              {typeof totalNodes === "number" && totalNodes > visibleNodeCount
+                ? ` · ${totalNodes} total in scope (truncated)`
+                : ""}
+            </p>
+            <GraphLegend showImpact={impactHighlight !== null} showCoverage={coverageOverlay} />
+          </div>
         </>
       )}
 
-      {/* Details: node when a node is selected, edge when an edge is selected. */}
-      {selectedNodeId ? (
-        <>
-          <NodeDetailsPanel
-            node={nodeDetail.data}
-            loading={nodeDetail.loading}
-            loadError={nodeDetail.error}
-            onRetry={() => {
-              setDetailNonce((nonce) => nonce + 1);
-            }}
-            edges={visibleEdges}
-            nodeById={nodeById}
-            expandedTruncated={expandedTruncated}
-            expandBusy={expandBusy}
-            expandError={expandError}
-            onExpand={() => void expandNeighbors()}
-            expandDepth={expandDepth}
-            expandDirection={expandDirection}
-            onExpandDepthChange={setExpandDepth}
-            onExpandDirectionChange={setExpandDirection}
-            onSelectNode={(nodeId) => selectNode(nodeId)}
-            onSelectEdge={(edgeId) => selectEdge(edgeId)}
-            onSelectSource={handleSelectSource}
+      {/* Narrow screens: details/impact panel as a slide-in drawer. */}
+      {detailsDrawerOpen ? (
+        <div className="fixed inset-0 z-50 xl:hidden" role="presentation">
+          <div
+            className="absolute inset-0 bg-foreground/30"
+            aria-hidden="true"
+            onClick={() => setDetailsDrawerOpen(false)}
           />
-          {neighbors.error ? (
-            <Card role="alert" className="border-destructive/40">
-              <CardHeader>
-                <CardTitle className="text-sm text-destructive">
-                  Could not load this node&apos;s direct neighbors
-                </CardTitle>
-                <CardDescription>
-                  {neighbors.error} The graph itself is unaffected; callers/callees lists
-                  below reflect the currently merged graph data only.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button variant="outline" size="sm" onClick={neighbors.reload}>
-                  Try again
-                </Button>
-              </CardContent>
-            </Card>
-          ) : null}
-        </>
-      ) : selectedEdge ? (
-        <EdgeDetailsPanel
-          edge={selectedEdge}
-          nodeById={nodeById}
-          onSelectNode={(nodeId) => selectNode(nodeId)}
-          onSelectSource={handleSelectSource}
-        />
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Select a node (search above, click the canvas, or pick a table row) to inspect its
-          relationships, metrics, and edge evidence.
-        </p>
-      )}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Graph details"
+            className="absolute inset-y-0 right-0 flex w-[380px] max-w-[92vw] flex-col overflow-y-auto border-l bg-card p-4 shadow-xl"
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              className="absolute right-3 top-3 size-8"
+              onClick={() => setDetailsDrawerOpen(false)}
+              aria-label="Close details panel"
+            >
+              <X aria-hidden="true" className="size-4" />
+            </Button>
+            {sidePanelNode}
+          </div>
+        </div>
+      ) : null}
 
-      {/* Impact simulation (Phase 6B) — targets come from graph selection and
-          symbol search; results highlight targets/direct/indirect impact on
-          the canvas and in the table view. */}
-      <ImpactPanel
-        analysisId={analysisId}
-        selectedNodeId={selectedNodeId}
-        selectedQualifiedName={selectedQualifiedName}
-        visibleEdges={visibleEdges}
-        nodeById={nodeById}
-        onSelectNode={selectNode}
-        onSelectEdge={selectEdge}
-        onSelectSource={handleSelectSource}
-        onHighlightChange={handleImpactHighlightChange}
-      />
-
-      {/* Source evidence drawer (Upgrade 1, Phase 5): opened from node
-          relationship lists, edge evidence, or impact path steps. Closing
-          returns to the exact graph context the user left. */}
+      {/* Source evidence drawer: opened from node relationship lists, edge
+          evidence, or impact path steps. Closing returns to the exact graph
+          context the user left. */}
       <SourceEvidenceDrawer
         open={sourceOpen}
         target={sourceTarget}
@@ -740,7 +751,7 @@ export function GraphWorkspace({
         githubProvenance={githubProvenance}
         onClose={() => setSourceOpen(false)}
       />
-    </div>
+    </PageContainer>
   );
 }
 
@@ -752,4 +763,184 @@ interface ScopeStep {
   view: GraphView;
   focusNodeId: string | null;
   label: string;
+}
+
+/**
+ * Contextual side panel: "Details" (selected node or edge) and "Impact"
+ * tabs. Both stay mounted so target lists and impact results survive tab
+ * switches; the impact tab is marked when results exist.
+ */
+function GraphSidePanel({
+  sidePanel,
+  onSidePanelChange,
+  hasImpactResults,
+  selectedNode,
+  selectedEdge,
+  nodeDetail,
+  nodeDetailLoading,
+  nodeDetailError,
+  onRetryNodeDetail,
+  edges,
+  nodeById,
+  neighborsError,
+  onRetryNeighbors,
+  expandedTruncated,
+  expandBusy,
+  expandError,
+  onExpand,
+  expandDepth,
+  expandDirection,
+  onExpandDepthChange,
+  onExpandDirectionChange,
+  analysisId,
+  selectedNodeId,
+  selectedQualifiedName,
+  onSelectNode,
+  onSelectEdge,
+  onSelectSource,
+  onImpactHighlightChange,
+}: {
+  sidePanel: "details" | "impact";
+  onSidePanelChange: (panel: "details" | "impact") => void;
+  hasImpactResults: boolean;
+  selectedNode: GraphNode | null;
+  selectedEdge: GraphEdge | null;
+  nodeDetail: GraphNode | null;
+  nodeDetailLoading: boolean;
+  nodeDetailError: string | null;
+  onRetryNodeDetail: () => void;
+  edges: readonly GraphEdge[];
+  nodeById: ReadonlyMap<string, GraphNode>;
+  neighborsError: string | null;
+  onRetryNeighbors: () => void;
+  expandedTruncated: boolean;
+  expandBusy: boolean;
+  expandError: string | null;
+  onExpand: () => void;
+  expandDepth: number;
+  expandDirection: ImpactDirection;
+  onExpandDepthChange: (depth: number) => void;
+  onExpandDirectionChange: (direction: ImpactDirection) => void;
+  analysisId: string;
+  selectedNodeId: string | null;
+  selectedQualifiedName: string | null;
+  onSelectNode: (nodeId: string | null) => void;
+  onSelectEdge: (edgeId: string | null) => void;
+  onSelectSource: (evidence: SourceEvidenceTarget) => void;
+  onImpactHighlightChange: (highlight: ImpactHighlight | null) => void;
+}) {
+  const tabs: ReadonlyArray<{ key: "details" | "impact"; label: string }> = [
+    { key: "details", label: "Details" },
+    { key: "impact", label: "Impact" },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div
+        role="tablist"
+        aria-label="Graph side panel"
+        className="flex items-center gap-1 rounded-md border bg-muted/50 p-0.5"
+      >
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={sidePanel === tab.key}
+            onClick={() => onSidePanelChange(tab.key)}
+            className={cn(
+              "inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[5px] px-2.5 text-sm font-medium transition-colors",
+              sidePanel === tab.key
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {tab.label}
+            {tab.key === "impact" && hasImpactResults ? (
+              <span
+                aria-label="results available"
+                className="inline-block size-1.5 rounded-full bg-primary"
+              />
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" hidden={sidePanel !== "details"} className="space-y-3">
+        {selectedNode ? (
+          <>
+            <NodeDetailsPanel
+              node={nodeDetail}
+              loading={nodeDetailLoading}
+              loadError={nodeDetailError}
+              onRetry={onRetryNodeDetail}
+              edges={edges}
+              nodeById={nodeById}
+              expandedTruncated={expandedTruncated}
+              expandBusy={expandBusy}
+              expandError={expandError}
+              onExpand={onExpand}
+              expandDepth={expandDepth}
+              expandDirection={expandDirection}
+              onExpandDepthChange={onExpandDepthChange}
+              onExpandDirectionChange={onExpandDirectionChange}
+              onSelectNode={(nodeId) => onSelectNode(nodeId)}
+              onSelectEdge={(edgeId) => onSelectEdge(edgeId)}
+              onSelectSource={onSelectSource}
+            />
+            {neighborsError ? (
+              <Card role="alert" className="border-destructive/40">
+                <CardHeader>
+                  <CardTitle className="text-sm text-destructive">
+                    Could not load this node&apos;s direct neighbors
+                  </CardTitle>
+                  <CardDescription>
+                    {neighborsError} The graph itself is unaffected; callers/callees lists
+                    reflect the currently merged graph data only.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Button variant="outline" size="sm" onClick={onRetryNeighbors}>
+                    Try again
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : null}
+          </>
+        ) : selectedEdge ? (
+          <EdgeDetailsPanel
+            edge={selectedEdge}
+            nodeById={nodeById}
+            onSelectNode={(nodeId) => onSelectNode(nodeId)}
+            onSelectSource={onSelectSource}
+          />
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>No selection</CardTitle>
+              <CardDescription>
+                Select a node (search, click the canvas, or pick a table row) to inspect
+                its relationships, metrics, and edge evidence. Select a module or class to
+                drill into it.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
+      </div>
+
+      <div role="tabpanel" hidden={sidePanel !== "impact"}>
+        <ImpactPanel
+          analysisId={analysisId}
+          selectedNodeId={selectedNodeId}
+          selectedQualifiedName={selectedQualifiedName}
+          visibleEdges={edges}
+          nodeById={nodeById}
+          onSelectNode={onSelectNode}
+          onSelectEdge={onSelectEdge}
+          onHighlightChange={onImpactHighlightChange}
+          onSelectSource={onSelectSource}
+        />
+      </div>
+    </div>
+  );
 }

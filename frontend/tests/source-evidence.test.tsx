@@ -10,8 +10,18 @@ import type {
   GraphNode,
   GraphResponse,
   ImpactResult,
+  Project,
   SourcePreview,
 } from "@/types/api";
+
+/** Minimal real-shaped project for the shared project navigation. */
+const TEST_PROJECT: Project = {
+  id: "p1",
+  name: "Service A",
+  source_provider: "github",
+  created_at: "2025-06-01T10:00:00Z",
+  updated_at: "2025-06-01T10:00:00Z",
+};
 
 /**
  * Upgrade 1, Phase 5 — source evidence tests.
@@ -26,6 +36,10 @@ import type {
  * All API responses are stubbed fetch responses (tests only); Cytoscape is
  * mocked because jsdom has no canvas.
  */
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1/graph",
+}));
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -394,11 +408,11 @@ describe("source evidence workspace wiring", () => {
       )
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
 
     // Select n1 via the accessible table view.
-    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+    await user.click(screen.getByTitle("Table (accessible list view)"));
     const nodesTable = await screen.findByRole("table", { name: /graph nodes/i });
     await user.click(within(nodesTable).getByText("app.core:load_data"));
 
@@ -472,12 +486,15 @@ describe("source evidence workspace wiring", () => {
       })
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\\?\)/i }));
+    await user.click(screen.getByTitle("Table (accessible list view)"));
     const nodesTable = await screen.findByRole("table", { name: /graph nodes/i });
     await user.click(within(nodesTable).getByText("app.core:load_data"));
+
+    // The impact controls live behind the side panel's Impact tab.
+    await user.click(screen.getByRole("tab", { name: "Impact" }));
 
     // Add the selected node as an impact target and run upstream analysis.
     await user.click(screen.getByRole("button", { name: /add .*app\.core:load_data.* as target/i }));

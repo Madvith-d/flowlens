@@ -3,7 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import { GraphWorkspace } from "@/features/graph/components/graph-workspace";
-import type { GraphEdge, GraphNode, GraphResponse } from "@/types/api";
+import type { GraphEdge, GraphNode, GraphResponse, Project } from "@/types/api";
+
+/** Minimal real-shaped project for the shared project navigation. */
+const TEST_PROJECT: Project = {
+  id: "p1",
+  name: "Service A",
+  source_provider: "github",
+  created_at: "2025-06-01T10:00:00Z",
+  updated_at: "2025-06-01T10:00:00Z",
+};
+
 
 /**
  * Phase 5B interactive graph workspace tests. All API responses are stubbed
@@ -11,6 +21,10 @@ import type { GraphEdge, GraphNode, GraphResponse } from "@/types/api";
  * cover the contract wiring (filters, search, node detail, neighbor
  * expansion, evidence display) and honest state handling, not pixel layout.
  */
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1/graph",
+}));
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -130,7 +144,7 @@ describe("graph workspace", () => {
     fetchMock.mockImplementation(defaultGraphHandler(graphResponse(nodes, edges)));
 
     render(
-      <GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />
+      <GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />
     );
 
     expect(await screen.findByText(/3 visible nodes/i)).toBeInTheDocument();
@@ -144,17 +158,17 @@ describe("graph workspace", () => {
     // Module-first default (Upgrade 1, Phase 2).
     expect(url.searchParams.get("view")).toBe("module");
     expect(url.searchParams.get("limit")).toBe("500");
-    expect(screen.getByText(/Dependency graph — Service A/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Service A" })).toBeInTheDocument();
   });
 
   it("refetches with view/limit/kind filters when the controls change", async () => {
     fetchMock.mockImplementation(defaultGraphHandler(graphResponse([node("n1")], [])));
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     expect(await screen.findByText(/1 visible node/i)).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /function \/ method/i }));
+    await user.click(screen.getByRole("button", { name: "Function" }));
 
     await waitFor(() => {
       const graphCalls = urlsCalled().filter((url) => url.includes("/graph"));
@@ -165,7 +179,8 @@ describe("graph workspace", () => {
     );
     expect(lastGraphUrl.searchParams.get("view")).toBe("function");
 
-    // Node-kind filters serialize as repeated params.
+    // Node-kind filters live behind the toolbar's Filters disclosure.
+    await user.click(screen.getByRole("button", { name: /^filters/i }));
     await user.click(screen.getByRole("checkbox", { name: /^module$/i }));
     await waitFor(() => {
       const last = new URL(
@@ -178,7 +193,7 @@ describe("graph workspace", () => {
   it("shows the empty state when the filtered graph has no nodes", async () => {
     fetchMock.mockImplementation(defaultGraphHandler(graphResponse([], [])));
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     expect(await screen.findByText("No nodes in this graph view")).toBeInTheDocument();
     expect(
@@ -200,7 +215,7 @@ describe("graph workspace", () => {
       )
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     expect(
       await screen.findByText(/graph is not available yet — the analysis is still in progress/i)
@@ -213,7 +228,7 @@ describe("graph workspace", () => {
       defaultGraphHandler(graphResponse([node("n1")], [], { truncated: true, total_nodes: 900 }))
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     expect(await screen.findByText("Partial graph")).toBeInTheDocument();
     expect(screen.getByText(/showing 1 of 900 nodes/i)).toBeInTheDocument();
@@ -229,7 +244,7 @@ describe("graph workspace", () => {
       )
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     expect(await screen.findByText(/4 unresolved or ambiguous references/i)).toBeInTheDocument();
   });
@@ -280,7 +295,7 @@ describe("graph workspace", () => {
       throw new Error(`unexpected request: ${parsed.pathname}`);
     });
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     expect(await screen.findByText(/2 visible nodes/i)).toBeInTheDocument();
 
     const user = userEvent.setup();
@@ -344,17 +359,17 @@ describe("graph workspace", () => {
       throw new Error(`unexpected request: ${parsed.pathname}`);
     });
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     // Use the accessible table alternative to select the row without canvas.
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+    await user.click(screen.getByTitle("Table (accessible list view)"));
 
     const nodesTable = await screen.findByRole("table", { name: /graph nodes/i });
     await user.click(within(nodesTable).getByText("app.core:n1"));
 
     // The details panel opens with the node's qualified name.
-    await screen.findByText(/Selected node/i);
+    await screen.findByText(/Selected node — function in/i);
 
     await user.selectOptions(
       within(screen.getByRole("group", { name: /expand/i })).getByLabelText(/depth/i),
@@ -396,10 +411,10 @@ describe("graph workspace", () => {
       )
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+    await user.click(screen.getByTitle("Table (accessible list view)"));
 
     const edgesTable = await screen.findByRole("table", { name: /graph edges/i });
     await user.click(within(edgesTable).getByText("CALLS"));
@@ -409,8 +424,15 @@ describe("graph workspace", () => {
     expect(screen.getByText("ast-import")).toBeInTheDocument();
     expect(screen.getByText("app/api.py:33:8")).toBeInTheDocument();
     expect(screen.getByText("load_data(x)")).toBeInTheDocument();
+    // A CALLS edge must not carry the CONTAINS caveat. The assertion is
+    // scoped to the details panel — the always-present expandable legend
+    // legitimately explains CONTAINS semantics.
+    const edgeDetails = document.getElementById("edge-details");
+    expect(edgeDetails).not.toBeNull();
     expect(
-      screen.queryByText(/structural containment, not a dependency/i)
+      within(edgeDetails as HTMLElement).queryByText(
+        /structural containment, not a dependency/i
+      )
     ).not.toBeInTheDocument();
   });
 
@@ -423,10 +445,10 @@ describe("graph workspace", () => {
       )
     );
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+    await user.click(screen.getByTitle("Table (accessible list view)"));
 
     const edgesTable = await screen.findByRole("table", { name: /graph edges/i });
     expect(within(edgesTable).getByText(/structural/)).toBeInTheDocument();

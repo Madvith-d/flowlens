@@ -603,3 +603,102 @@ chain unchanged — no database impact).
 Outstanding (unchanged): the real-GitHub-App manual smoke test still
 requires live app credentials; the mocked-provider integration suites
 cover the flow until then.
+
+## UI Revamp — Complete frontend redesign (on `main`, uncommitted)
+
+Full UI/UX revamp per `uidesign.md`: a unified authenticated application
+shell and consistent, restrained developer-tool visual language
+(light neutral palette, indigo accent, subtle borders over shadows).
+Backend, API contracts and all analysis semantics untouched.
+
+### Application shell (new `frontend/src/components/layout/`)
+
+- `app-shell.tsx` — the single authenticated layout: sidebar + topbar +
+  page container. Every route under `(protected)/` renders through it.
+- `app-sidebar.tsx` — 256px fixed sidebar (collapsible to 64px icon-only
+  with CSS tooltips, state persisted in `localStorage`); Workspace nav
+  (Dashboard, Projects), recent projects loaded from the real projects
+  API (first page, 5 items, linking to project overviews), Settings and
+  user menu at the bottom. Below `lg` it becomes a slide-out drawer
+  (overlay, Escape-to-close, body scroll lock).
+- `app-topbar.tsx` — sticky 56px bar: mobile menu trigger, breadcrumbs,
+  backend-unreachable indicator.
+- `breadcrumb-nav.tsx` — route-derived breadcrumbs (UUID segments
+  skipped); `page-container.tsx` (max-w-1440 content container; `full`
+  variant for the graph page); `page-header.tsx` (PageHeader +
+  SectionHeader); `app-navigation.tsx` (SidebarLink with active
+  highlighting); `user-menu.tsx`; `flowlens-mark.tsx` (brand mark);
+  `project-navigation.tsx` — shared project identity header (name,
+  provider badge, analysis state badge, repo/ref line) plus
+  Overview | Workspace | Dependency graph | Change review tabs,
+  preserving the `?analysis=` query parameter across tabs.
+- Deleted the old `components/layout/app-header.tsx`.
+
+### Routes redesigned
+
+- `/dashboard` — "Your workspace" header, real pagination-derived counts,
+  redesigned project cards (provider, ref, snapshot date, analysis state,
+  commit SHA; opens the overview when an analysis completed, otherwise
+  the workspace).
+- `/projects/[id]/workspace` — three clear areas: repository/snapshot
+  identity with compact snapshot selector, prominent analysis lifecycle
+  action with real polled states (no fabricated progress), symbol
+  browser as a secondary section.
+- `/projects/[id]/overview` — analytics dashboard: context row with
+  analysis status and actions, compact statistics grid, the module
+  dependency diagram as a focal point (2/3 width on xl), hotspots as a
+  table with "inspect in graph" links, analysis health in a subdued
+  expandable section.
+- `/projects/[id]/graph` — compact toolbar (view level, search dropdown,
+  filters disclosure with active-count badge, canvas/table toggle),
+  breadcrumb scope trail, full-width 600px canvas with floating zoom
+  controls, 340px collapsible side panel with Details | Impact tabs,
+  compact expandable legend in a status bar; on narrow screens the side
+  panel becomes a slide-in drawer. All Cytoscape.js logic (scope drill,
+  expansion merge, impact highlighting, source evidence) preserved.
+- `/projects/[id]/review` — unified review workspace with tabs:
+  Diff analysis | Test coverage | Impact report (all panels stay mounted
+  so the diff→report flow state is preserved). New `ui/tabs.tsx`
+  (keyboard arrow-key support) replaces the previous three stacked cards.
+- `/projects/new`, `/settings`, `/projects/[id]` (project settings) —
+  same page container/header system.
+
+### Fixes found during visual validation
+
+- `sr-only` (absolutely positioned) table captions/headers inside
+  `overflow-x-auto` wrappers escaped their scroll container when no
+  positioned ancestor existed, widening the page on mobile
+  (the hotspots table pushed `/overview` to 703px on a 390px viewport).
+  Fixed by making every such wrapper a containing block (`relative`).
+- Responsive-only `grid gap-* lg:grid-cols-*` containers without a base
+  `grid-cols-1` sized implicit tracks to content width; fixed in the
+  overview, graph list view, and project settings pages.
+
+### Known limitations
+
+- Sidebar "recent projects" shows the first page of projects from the
+  list API (no last-accessed metadata exists in the API); ordering is
+  the API's default (newest first).
+- No tablet-specific breakpoints beyond Tailwind defaults (`lg` switch
+  point for the sidebar, `xl` for graph side panel and overview columns).
+- Visual inspection was automated: headless Chrome (Playwright) visited
+  all nine authenticated routes at 1440x900 and 390x844 against a real
+  seeded backend, recording computed layout metrics (horizontal
+  overflow, sidebar width, topbar height, canvas height, tab
+  availability) and full-page screenshots to `/tmp/flowlens-screenshots`.
+  All metrics passed; screenshots were captured for human review rather
+  than manually inspected pixel-by-pixel.
+
+### Validation (actual runs)
+
+| Command | Result |
+|---|---|
+| `frontend: npm test -- --run` | 172 passed (24 files) |
+| `frontend: npm run typecheck` | clean |
+| `frontend: npm run lint` | clean |
+| `frontend: npm run build` | clean |
+| Playwright layout probe (9 routes x 2 viewports) | 0 horizontal overflow everywhere; sidebar 256px desktop / drawer on mobile; topbar 56px; graph canvas 600px; Details/Impact tabs present; legend collapsed by default |
+
+Frontend tests updated where UI structure changed (all `next/navigation`
+mocks, graph display-mode queries, review tab queries, new
+`app-shell.test.tsx` and `project-navigation.test.tsx`); no tests deleted.

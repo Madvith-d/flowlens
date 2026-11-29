@@ -124,9 +124,11 @@ describe("projects dashboard", () => {
     expect(screen.getByText("Analyzed with warnings")).toBeInTheDocument();
     expect(screen.getByText("No analysis yet")).toBeInTheDocument();
     expect(screen.getByText(/42 files/)).toBeInTheDocument();
+    // The card opens where the project is most useful: the completed
+    // analysis overview.
     expect(
       screen.getByRole("link", { name: /Service A/ })
-    ).toHaveAttribute("href", "/projects/p1");
+    ).toHaveAttribute("href", "/projects/p1/overview");
   });
 
   it("shows the empty state when the user has no projects", async () => {
@@ -188,6 +190,7 @@ describe("projects dashboard", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /Next/ }));
     expect(await screen.findByText("Second Project")).toBeInTheDocument();
-    expect(screen.getByText("Page 2 of 2 · 2 projects")).toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.getByText("2 projects")).toBeInTheDocument();
   });
 });

@@ -143,7 +143,7 @@ export function RiskScoreCard({
           </button>
           {detailsOpen ? (
             <div className="mt-3 space-y-3">
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm">
                   <caption className="sr-only">
                     Risk score factor breakdown (backend-reported values)

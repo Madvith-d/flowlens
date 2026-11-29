@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import ReviewPage from "@/app/(protected)/projects/[project_id]/review/page";
@@ -20,6 +21,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1/review",
   useParams: () => ({ project_id: "p1" }),
   useSearchParams: () => searchParams,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -75,8 +77,11 @@ describe("ProjectReviewPage", () => {
     fetchMock.mockResolvedValueOnce(json(project(run("completed"))));
     render(<ReviewPage />);
 
-    expect(await screen.findByText(/review changes — service-a/i, {}, { timeout: 5000 })).toBeInTheDocument();
-    // Coverage, diff, and report panels are all present.
+    // The three review tools are organized as tabs; every panel stays
+    // mounted so in-flight state survives tab switches.
+    expect(await screen.findByRole("tab", { name: /diff analysis/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /test coverage/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /impact report/i })).toBeInTheDocument();
     expect(screen.getByText(/coverage overlay/i)).toBeInTheDocument();
     expect(screen.getAllByText(/diff review/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/markdown report/i).length).toBeGreaterThan(0);
@@ -92,7 +97,7 @@ describe("ProjectReviewPage", () => {
     fetchMock.mockResolvedValueOnce(json(project(run("running"))));
     render(<ReviewPage />);
 
-    expect(await screen.findByText(/review changes — service-a/i, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /diff analysis/i })).toBeInTheDocument();
     expect(screen.getByTitle("a9")).toBeInTheDocument();
   });
 
@@ -115,5 +120,30 @@ describe("ProjectReviewPage", () => {
     expect(
       screen.getByText(/run an analysis on a snapshot in the project workspace first/i)
     ).toBeInTheDocument();
+  });
+
+  it("switches between the diff, coverage, and report tabs without losing panels", async () => {
+    fetchMock.mockResolvedValueOnce(json(project(run("completed"))));
+    render(<ReviewPage />);
+
+    const diffTab = await screen.findByRole("tab", { name: /diff analysis/i });
+    expect(diffTab).toHaveAttribute("aria-selected", "true");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: /test coverage/i }));
+    expect(screen.getByRole("tab", { name: /test coverage/i })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(diffTab).toHaveAttribute("aria-selected", "false");
+
+    await user.click(screen.getByRole("tab", { name: /impact report/i }));
+    expect(screen.getByRole("tab", { name: /impact report/i })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    // Panels stay mounted across switches (state is preserved).
+    expect(screen.getByText(/coverage overlay/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/markdown report/i).length).toBeGreaterThan(0);
   });
 });

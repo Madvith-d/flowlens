@@ -290,7 +290,7 @@ export function CombinedImpactCard({ impact }: { impact: ImpactResult }) {
           description="The backend found no callers or dependencies of the mapped changed symbols within its traversal limits. This means no statically reachable impact was found — it is not a claim that the change is safe."
         />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-sm">
             <caption className="sr-only">
               Impacted symbols with direct/indirect status and per-target attribution

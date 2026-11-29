@@ -3,18 +3,19 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, FileDiff, LayoutDashboard, Network, PlayCircle, Settings2, TriangleAlert } from "lucide-react";
+import { FileDiff, LayoutDashboard, Network, PlayCircle, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageContainer } from "@/components/layout/page-container";
+import { ProjectNavigation } from "@/components/layout/project-navigation";
+import { SectionHeader } from "@/components/layout/page-header";
 import { formatDateTime, formatShortHash } from "@/lib/format";
 import { errorMessage, useAsync } from "@/lib/use-async";
-import { AnalysisStateBadge } from "@/features/projects/components/analysis-state-badge";
-import { ProviderBadge } from "@/features/projects/components/provider-badge";
 import { getProject, listSnapshots } from "@/features/projects/projects-service";
 import { startAnalysis } from "@/features/analysis/analysis-service";
 import { AnalysisCard } from "@/features/analysis/components/analysis-card";
@@ -23,9 +24,8 @@ import { useAnalysisStatus } from "@/features/analysis/use-analysis-status";
 import type { AnalysisRun, Snapshot } from "@/types/api";
 
 /**
- * Project workspace (Phase 4B): project metadata, immutable snapshot
- * selection, the analysis lifecycle (start, bounded status polling,
- * diagnostics), and the symbol catalog of a completed run.
+ * Project workspace: three areas — repository/snapshot information, the
+ * analysis lifecycle, and symbol browsing.
  *
  * Rules honored here:
  * - No fabricated progress or results; every state value is an API response.
@@ -88,6 +88,8 @@ export default function ProjectWorkspacePage() {
 
   // A run is in progress for the selected snapshot when its state is pending.
   const pendingRun = analysis !== null && (analysis.state === "queued" || analysis.state === "running");
+  const analysisCompleted =
+    analysis !== null && (analysis.state === "completed" || analysis.state === "completed_with_warnings");
 
   const startAnalysisRun = async () => {
     if (!selectedSnapshot) return;
@@ -124,27 +126,16 @@ export default function ProjectWorkspacePage() {
   }, [analysis, project]);
 
   const projectData = project.data;
+  // Preserve the completed analysis context in cross-page links.
+  const analysisQuery = analysisCompleted && analysis ? `?analysis=${analysis.id}` : "";
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href={`/projects/${projectId}`}>
-            <ArrowLeft aria-hidden="true" className="size-4" /> Project settings
-          </Link>
-        </Button>
-        <Button asChild variant="ghost" size="sm" className="-mr-2">
-          <Link href="/dashboard">
-            All projects
-          </Link>
-        </Button>
-      </div>
-
+    <PageContainer className="space-y-6">
       {project.loading ? (
-        <div className="space-y-4" aria-busy="true" aria-label="Loading project workspace">
-          <Skeleton className="h-8 w-1/2" />
-          <Skeleton className="h-28 w-full" />
-          <Skeleton className="h-28 w-full" />
+        <div className="space-y-6" aria-busy="true" aria-label="Loading project workspace">
+          <ProjectNavigation project={null} loading />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-40 w-full" />
         </div>
       ) : project.error ? (
         /does not exist|not owned by you|not found/i.test(project.error) ? (
@@ -161,23 +152,7 @@ export default function ProjectWorkspacePage() {
         )
       ) : projectData ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">{projectData.name}</h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Workspace — analyze a snapshot and browse its symbols.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <ProviderBadge provider={projectData.source_provider} />
-                <AnalysisStateBadge state={analysis?.state} />
-              </div>
-            </div>
-            <Button asChild variant="outline" size="sm">
-              <Link href={`/projects/${projectId}`}>
-                <Settings2 aria-hidden="true" className="size-4" /> Settings &amp; snapshots
-              </Link>
-            </Button>
-          </div>
+          <ProjectNavigation project={projectData} analysisId={analysisQuery ? analysis?.id : null} />
 
           {!selectedSnapshot ? (
             <EmptyState
@@ -196,18 +171,47 @@ export default function ProjectWorkspacePage() {
             />
           ) : (
             <>
-              <SnapshotSelectCard
-                snapshots={snapshotItems ?? []}
-                selectedId={selectedSnapshot.id}
-                onSelect={setSelectedSnapshotId}
-                snapshotsError={snapshots.error}
-                loading={snapshots.loading}
-                onRetrySnapshots={snapshots.reload}
+              {/* Area 1 — repository & snapshot information (compact toolbar). */}
+              <section
+                aria-labelledby="workspace-snapshot"
+                className="rounded-lg border bg-card px-4 py-3"
               >
-                <SnapshotMetadata snapshot={selectedSnapshot} />
-              </SnapshotSelectCard>
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <div className="min-w-64">
+                    <label htmlFor="snapshot-select" className="text-xs font-medium text-muted-foreground">
+                      <span id="workspace-snapshot" className="sr-only">
+                        Snapshot —{" "}
+                      </span>
+                      Analyzed snapshot
+                    </label>
+                    <select
+                      id="snapshot-select"
+                      className="mt-1 h-8 w-full rounded-md border border-input bg-card px-2.5 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      value={selectedSnapshot.id}
+                      onChange={(event) => setSelectedSnapshotId(event.target.value)}
+                    >
+                      {(snapshotItems ?? []).map((snapshot) => (
+                        <option key={snapshot.id} value={snapshot.id}>
+                          {formatDateTime(snapshot.created_at)}
+                          {snapshot.github_provenance
+                            ? ` · ${snapshot.github_provenance.ref} @ ${formatShortHash(snapshot.github_provenance.commit_sha, 8)}`
+                            : ` · ${formatShortHash(snapshot.content_hash, 8)}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <SnapshotMetadata snapshot={selectedSnapshot} />
+                </div>
+              </section>
 
-              <div className="space-y-4">
+              {/* Area 2 — analysis lifecycle and actions. */}
+              <section aria-labelledby="workspace-analysis" className="space-y-4">
+                <SectionHeader
+                  id="workspace-analysis"
+                  title="Analysis"
+                  description="Analyses run against one immutable snapshot; switching snapshots never changes historical results. FlowLens parses source without executing it."
+                />
+
                 {analysis ? (
                   <AnalysisCard
                     analysis={analysis}
@@ -217,9 +221,7 @@ export default function ProjectWorkspacePage() {
                   />
                 ) : (
                   <NoAnalysisCard
-                    hasLatestForOther={
-                      latestAnalysis !== null && !latestBelongsToSelected
-                    }
+                    hasLatestForOther={latestAnalysis !== null && !latestBelongsToSelected}
                     onStart={() => void startAnalysisRun()}
                     starting={starting}
                     startError={startError}
@@ -230,7 +232,7 @@ export default function ProjectWorkspacePage() {
                 {/* Retry a failed analysis (same immutable snapshot). */}
                 {analysis && analysis.state === "failed" ? (
                   <Card>
-                    <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3">
                       <p className="text-sm text-muted-foreground">
                         The last run for this snapshot failed. You can start a new
                         analysis — the snapshot is immutable, so conditions are identical.
@@ -250,8 +252,7 @@ export default function ProjectWorkspacePage() {
                   </Alert>
                 ) : null}
 
-                {analysis &&
-                (analysis.state === "completed" || analysis.state === "completed_with_warnings") ? (
+                {analysisCompleted && analysis ? (
                   analysis.python_file_count === 0 ? (
                     <EmptyState
                       icon={TriangleAlert}
@@ -259,147 +260,76 @@ export default function ProjectWorkspacePage() {
                       description="The analysis completed without parsing any Python files. Nothing to browse — check that the snapshot contains Python source."
                     />
                   ) : (
-                    <>
-                      <Card>
-                        <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                          <p className="text-sm text-muted-foreground">
-                            Explore statically inferred dependencies between the analyzed
-                            symbols at module, class, and function level, or review a diff,
-                            attach coverage, and export a Markdown report.
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Button asChild>
-                              <Link href={`/projects/${projectId}/overview?analysis=${analysis.id}`}>
-                                <LayoutDashboard aria-hidden="true" className="size-4" />
-                                Open analysis overview
-                              </Link>
-                            </Button>
-                            <Button asChild variant="outline">
-                              <Link href={`/projects/${projectId}/graph?analysis=${analysis.id}`}>
-                                <Network aria-hidden="true" className="size-4" />
-                                Dependency graph
-                              </Link>
-                            </Button>
-                            <Button asChild variant="outline">
-                              <Link href={`/projects/${projectId}/review?analysis=${analysis.id}`}>
-                                <FileDiff aria-hidden="true" className="size-4" />
-                                Review changes &amp; reports
-                              </Link>
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                      <SymbolBrowser analysisId={analysis.id} />
-                    </>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button asChild>
+                        <Link href={`/projects/${projectId}/overview${analysisQuery}`}>
+                          <LayoutDashboard aria-hidden="true" className="size-4" />
+                          Open analysis overview
+                        </Link>
+                      </Button>
+                      <Button asChild variant="outline">
+                        <Link href={`/projects/${projectId}/graph${analysisQuery}`}>
+                          <Network aria-hidden="true" className="size-4" />
+                          Dependency graph
+                        </Link>
+                      </Button>
+                      <Button asChild variant="outline">
+                        <Link href={`/projects/${projectId}/review${analysisQuery}`}>
+                          <FileDiff aria-hidden="true" className="size-4" />
+                          Change review &amp; reports
+                        </Link>
+                      </Button>
+                    </div>
                   )
                 ) : pendingRun ? (
                   <p className="text-sm text-muted-foreground">
                     Symbols become searchable once the analysis completes.
                   </p>
                 ) : null}
-              </div>
+              </section>
+
+              {/* Area 3 — symbol browsing (secondary to the analysis workflow). */}
+              {analysisCompleted && analysis && analysis.python_file_count !== 0 ? (
+                <section aria-labelledby="workspace-symbols" className="space-y-4">
+                  <SectionHeader
+                    id="workspace-symbols"
+                    title="Symbols"
+                    description="Search the extracted symbol catalogue of this analysis run."
+                  />
+                  <SymbolBrowser analysisId={analysis.id} />
+                </section>
+              ) : null}
             </>
           )}
         </>
       ) : null}
-    </div>
+    </PageContainer>
   );
 }
 
-/** Snapshot picker plus the selected snapshot's provenance. */
-function SnapshotSelectCard({
-  snapshots,
-  selectedId,
-  onSelect,
-  loading,
-  snapshotsError,
-  onRetrySnapshots,
-  children,
-}: {
-  snapshots: Snapshot[];
-  selectedId: string;
-  onSelect: (snapshotId: string | null) => void;
-  loading: boolean;
-  snapshotsError: string | null;
-  onRetrySnapshots: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Snapshot</CardTitle>
-        <CardDescription>
-          Analyses run against one immutable snapshot. Switching snapshots
-          never changes historical results.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {loading ? (
-          <Skeleton className="h-9 w-full max-w-md" />
-        ) : snapshotsError ? (
-          <ErrorState
-            title="Could not load snapshots"
-            message={snapshotsError}
-            onRetry={onRetrySnapshots}
-          />
-        ) : snapshots.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No snapshots available.</p>
-        ) : (
-          <div className="max-w-md">
-            <label htmlFor="snapshot-select" className="text-sm font-medium">
-              Analyzed snapshot
-            </label>
-            <select
-              id="snapshot-select"
-              className="mt-1 h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              value={selectedId}
-              onChange={(event) => onSelect(event.target.value)}
-            >
-              {snapshots.map((snapshot) => (
-                <option key={snapshot.id} value={snapshot.id}>
-                  {formatDateTime(snapshot.created_at)}
-                  {snapshot.github_provenance
-                    ? ` · ${snapshot.github_provenance.ref} @ ${formatShortHash(snapshot.github_provenance.commit_sha, 8)}`
-                    : ` · ${formatShortHash(snapshot.content_hash, 8)}`}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {children}
-      </CardContent>
-    </Card>
-  );
-}
-
-/** Metadata of the selected snapshot (from the API, never inferred). */
+/** Inline metadata of the selected snapshot (from the API, never inferred). */
 function SnapshotMetadata({ snapshot }: { snapshot: Snapshot }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-      <dt className="text-muted-foreground">Snapshot</dt>
-      <dd>
-        {formatDateTime(snapshot.created_at)} ·{" "}
-        <code className="text-xs" title={snapshot.content_hash}>
+    <dl className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+      <div className="flex items-center gap-1.5">
+        <dt className="sr-only">Snapshot</dt>
+        <dd title={snapshot.content_hash}>
           {formatShortHash(snapshot.content_hash, 10)}
-        </code>
-        {typeof snapshot.file_count === "number" ? ` · ${snapshot.file_count} files` : ""}
-      </dd>
+          {typeof snapshot.file_count === "number" ? ` · ${snapshot.file_count} files` : ""}
+        </dd>
+      </div>
       {snapshot.github_provenance ? (
-        <>
-          <dt className="text-muted-foreground">Repository</dt>
-          <dd>{snapshot.github_provenance.full_name}</dd>
-          <dt className="text-muted-foreground">Ref</dt>
-          <dd>{snapshot.github_provenance.ref}</dd>
-          <dt className="text-muted-foreground">Commit</dt>
+        <div className="flex items-center gap-1.5">
+          <dt className="sr-only">Commit</dt>
           <dd title={snapshot.github_provenance.commit_sha}>
-            {formatShortHash(snapshot.github_provenance.commit_sha)}
+            commit {formatShortHash(snapshot.github_provenance.commit_sha, 10)}
           </dd>
-        </>
+        </div>
       ) : (
-        <>
-          <dt className="text-muted-foreground">Source</dt>
+        <div className="flex items-center gap-1.5">
+          <dt className="sr-only">Source</dt>
           <dd>ZIP upload</dd>
-        </>
+        </div>
       )}
     </dl>
   );
@@ -425,32 +355,34 @@ function NoAnalysisCard({
 }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Analysis</CardTitle>
-        <CardDescription>
-          {hasLatestForOther
-            ? "The project's latest analysis belongs to a different snapshot. No status is recorded for this snapshot; start a new run to analyze it."
-            : "This snapshot has no analysis run yet. Start one to extract its symbols."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <Button onClick={onStart} disabled={starting}>
-          <PlayCircle aria-hidden="true" className="size-4" />
-          {starting ? "Starting…" : "Analyze this snapshot"}
-        </Button>
-        <p className="text-xs text-muted-foreground">
-          FlowLens statically parses the snapshot&apos;s Python files — it never
-          executes or installs the analyzed project.
-        </p>
-        {startError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {startError}
+      <CardContent className="flex flex-wrap items-center justify-between gap-4 py-5">
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm font-medium">
+            {hasLatestForOther
+              ? "No status is recorded for this snapshot"
+              : "This snapshot has not been analyzed yet"}
           </p>
-        ) : null}
-        {/* Snapshot id surfaced for support/debugging context */}
-        <p className="font-mono text-xs text-muted-foreground/70" title={selectedSnapshotId}>
-          snapshot {selectedSnapshotId}
-        </p>
+          <p className="text-sm text-muted-foreground">
+            {hasLatestForOther
+              ? "The project's latest analysis belongs to a different snapshot. Start a new run to analyze this one."
+              : "Start a run to extract the snapshot's symbols and dependencies."}
+          </p>
+          {startError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {startError}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex flex-col items-end gap-1.5">
+          <Button onClick={onStart} disabled={starting}>
+            <PlayCircle aria-hidden="true" className="size-4" />
+            {starting ? "Starting…" : "Analyze this snapshot"}
+          </Button>
+          {/* Snapshot id surfaced for support/debugging context */}
+          <p className="font-mono text-[11px] text-muted-foreground/70" title={selectedSnapshotId}>
+            snapshot {selectedSnapshotId}
+          </p>
+        </div>
       </CardContent>
     </Card>
   );

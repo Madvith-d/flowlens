@@ -20,6 +20,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1",
   useParams: () => ({ project_id: "p1" }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
@@ -112,7 +113,7 @@ describe("project detail page", () => {
 
     expect(await screen.findByText("Service A")).toBeInTheDocument();
     // Workspace entry point (Phase 4B) targets the analysis workspace.
-    expect(screen.getByRole("link", { name: /open workspace/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Workspace" })).toHaveAttribute(
       "href",
       "/projects/p1/workspace"
     );

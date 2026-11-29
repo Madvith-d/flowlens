@@ -3,7 +3,21 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import { GraphWorkspace } from "@/features/graph/components/graph-workspace";
-import type { GraphEdge, GraphNode, GraphResponse } from "@/types/api";
+import type { GraphEdge, GraphNode, GraphResponse, Project } from "@/types/api";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1/graph",
+}));
+
+/** Minimal real-shaped project for the shared project navigation. */
+const TEST_PROJECT: Project = {
+  id: "p1",
+  name: "Service A",
+  source_provider: "github",
+  created_at: "2025-06-01T10:00:00Z",
+  updated_at: "2025-06-01T10:00:00Z",
+};
+
 
 /**
  * Upgrade 1 Phase 2 tests: module-first default, module → class → function
@@ -140,7 +154,7 @@ function scopedGraphHandler() {
 
 /** Switch to the accessible table view and click a node row to select it. */
 async function selectNodeViaTable(user: ReturnType<typeof userEvent.setup>, label: string) {
-  await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+  await user.click(screen.getByTitle("Table (accessible list view)"));
   const table = await screen.findByRole("table", { name: /graph nodes/i });
   await user.click(within(table).getAllByText(label)[0]);
 }
@@ -149,7 +163,7 @@ describe("progressive graph navigation", () => {
   it("drills module → class → function through the backend scope", async () => {
     fetchMock.mockImplementation(scopedGraphHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
 
     // Default request is the module view without a focus.
     await screen.findByText(/1 visible node/i);
@@ -198,7 +212,7 @@ describe("progressive graph navigation", () => {
   it("goes back through breadcrumbs without losing the repository context", async () => {
     fetchMock.mockImplementation(scopedGraphHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     await screen.findByText(/1 visible node/i);
 
     const user = userEvent.setup();
@@ -250,7 +264,7 @@ describe("progressive graph navigation", () => {
       throw new Error(`unexpected request: ${pathname}`);
     });
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     await screen.findByText(/1 visible node/i);
 
     const user = userEvent.setup();
@@ -273,7 +287,7 @@ describe("progressive graph navigation", () => {
       <GraphWorkspace
         projectId="p1"
         analysisId="a1"
-        projectName="Service A"
+        project={TEST_PROJECT}
         initialView="module"
         initialSelectedNodeId="mod-1"
       />
@@ -295,11 +309,11 @@ describe("neighborhood granularity (Upgrade 1 regression guard)", () => {
   it("requests neighbors at the current view so module selection never merges function nodes", async () => {
     fetchMock.mockImplementation(scopedGraphHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
 
     // Select the module in the default module view.
-    await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+    await user.click(screen.getByTitle("Table (accessible list view)"));
     const nodesTable = await screen.findByRole("table", { name: /graph nodes/i });
     await user.click(within(nodesTable).getAllByText("app.core")[0]);
 

@@ -44,14 +44,14 @@ export function GraphListView({
   }, [nodes]);
 
   return (
-    <div className="grid gap-4 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <Card>
         <CardHeader>
           <CardTitle>Nodes</CardTitle>
           <CardDescription>{nodes.length} visible nodes in this graph view.</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Graph nodes</caption>
               <thead>
@@ -130,7 +130,7 @@ export function GraphListView({
           <CardDescription>{edges.length} visible edges in this graph view.</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full text-sm">
               <caption className="sr-only">Graph edges and their evidence</caption>
               <thead>

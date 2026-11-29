@@ -2,9 +2,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import type { AnalysisOverview } from "@/types/api";
 
 /**
- * Section F — analysis quality. Resolution counters and diagnostics are
+ * Section F — analysis health. Resolution counters and diagnostics are
  * reported honestly: unresolved and ambiguous references mean FlowLens could
  * not establish a reliable dependency edge, and warnings are never hidden.
+ * Visually differentiated from the architecture sections so it reads as a
+ * health check, not another data panel.
  */
 export function AnalysisQuality({
   resolution,
@@ -47,10 +49,10 @@ export function AnalysisQuality({
   ];
 
   return (
-    <section aria-labelledby="overview-quality">
-      <Card>
+    <section aria-labelledby="overview-quality" className="rounded-lg border bg-muted/30">
+      <Card className="border-0 bg-transparent shadow-none">
         <CardHeader>
-          <CardTitle id="overview-quality">Analysis quality</CardTitle>
+          <CardTitle id="overview-quality">Analysis health</CardTitle>
           <CardDescription>
             How reliably the analysis could map source references to dependencies.
             Unresolved and ambiguous references mean FlowLens could not establish a

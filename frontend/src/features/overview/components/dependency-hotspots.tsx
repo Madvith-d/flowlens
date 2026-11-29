@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Flame, ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Flame } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,10 +9,10 @@ import { EmptyState } from "@/components/ui/states";
 import type { AnalysisOverview } from "@/types/api";
 
 /**
- * Section E — dependency hotspots. The backend returns the top 10 most
- * connected symbols; these are potential change-impact hotspots, not
- * necessarily defective code. Selecting one opens the dependency graph with
- * that symbol selected.
+ * Section E — dependency hotspots as an organized table. The backend returns
+ * the top 10 most connected symbols; these are potential change-impact
+ * hotspots, not necessarily defective code. Selecting one opens the
+ * dependency graph with that symbol selected.
  */
 export function DependencyHotspots({
   projectId,
@@ -44,44 +44,63 @@ export function DependencyHotspots({
               description="This analysis found no dependency edges, so no connectivity hotspots exist."
             />
           ) : (
-            <ul className="space-y-2">
-              {hotspots.map((hotspot) => (
-                <li
-                  key={hotspot.node_id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3"
-                  data-testid="overview-hotspot"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">
-                      <code className="text-sm" title={hotspot.qualified_name}>
-                        {hotspot.qualified_name}
-                      </code>
-                    </p>
-                    <p className="mt-0.5 text-xs text-muted-foreground" title={hotspot.file_path}>
-                      {hotspot.file_path} · {hotspot.kind}
-                    </p>
-                    <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <ArrowDownLeft aria-hidden="true" className="size-3.5" />
-                        {hotspot.in_degree} incoming
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <ArrowUpRight aria-hidden="true" className="size-3.5" />
-                        {hotspot.out_degree} outgoing
-                      </span>
-                      <span>{hotspot.total_degree} total connections</span>
-                    </p>
-                  </div>
-                  <Button asChild variant="outline" size="sm">
-                    <Link
-                      href={`/projects/${projectId}/graph?analysis=${analysisId}&node=${encodeURIComponent(hotspot.node_id)}`}
+            <div className="relative overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <caption className="sr-only">
+                  Most connected symbols with incoming and outgoing dependency counts
+                </caption>
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th scope="col" className="py-2 pr-4 font-medium">Symbol</th>
+                    <th scope="col" className="py-2 pr-4 font-medium">Kind</th>
+                    <th scope="col" className="py-2 pr-4 font-medium">File</th>
+                    <th scope="col" className="py-2 pr-4 text-right font-medium">Incoming</th>
+                    <th scope="col" className="py-2 pr-4 text-right font-medium">Outgoing</th>
+                    <th scope="col" className="py-2 text-right font-medium">
+                      <span className="sr-only sm:not-sr-only">Inspect</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hotspots.map((hotspot) => (
+                    <tr
+                      key={hotspot.node_id}
+                      className="border-b last:border-b-0 hover:bg-muted/40"
+                      data-testid="overview-hotspot"
                     >
-                      View in graph
-                    </Link>
-                  </Button>
-                </li>
-              ))}
-            </ul>
+                      <td className="max-w-56 truncate py-2.5 pr-4">
+                        <code title={hotspot.qualified_name}>{hotspot.qualified_name}</code>
+                      </td>
+                      <td className="py-2.5 pr-4 text-muted-foreground">{hotspot.kind}</td>
+                      <td className="max-w-48 truncate py-2.5 pr-4 text-muted-foreground" title={hotspot.file_path}>
+                        {hotspot.file_path}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <ArrowDownLeft aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                          {hotspot.in_degree}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-4 text-right tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <ArrowUpRight aria-hidden="true" className="size-3.5 text-muted-foreground" />
+                          {hotspot.out_degree}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <Button asChild variant="outline" size="sm">
+                          <Link
+                            href={`/projects/${projectId}/graph?analysis=${analysisId}&node=${encodeURIComponent(hotspot.node_id)}`}
+                          >
+                            View in graph
+                          </Link>
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>

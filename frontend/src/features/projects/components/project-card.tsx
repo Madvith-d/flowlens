@@ -14,63 +14,75 @@ import type { Project } from "@/types/api";
  * from `Project` response fields. Visibility labels are informational
  * (access is verified server-side at import time).
  *
- * Renders as a single link for keyboard/screen-reader users, with all
- * metadata visible as text (not color-only).
+ * The main action opens the project where it is most useful: the analysis
+ * overview when the latest analysis completed, otherwise the workspace to
+ * start one. The whole card is one link for keyboard/screen-reader users;
+ * all metadata is visible as text (never color-only).
  */
 export function ProjectCard({ project }: { project: Project }) {
   const connection = project.github_connection ?? null;
   const snapshot = project.latest_snapshot ?? null;
   const provenance = snapshot?.github_provenance ?? null;
   const commitSha = provenance?.commit_sha ?? snapshot?.content_hash ?? null;
+  const analysis = project.latest_analysis ?? null;
+  const analysisCompleted =
+    analysis?.state === "completed" || analysis?.state === "completed_with_warnings";
+  const openHref = `/projects/${project.id}/${analysisCompleted ? "overview" : "workspace"}`;
 
   return (
-    <Card className="group transition-colors hover:border-primary/40">
-      <CardContent className="p-4">
-        <Link
-          href={`/projects/${project.id}`}
-          className="flex min-h-32 flex-col gap-2 focus-visible:outline-none"
-        >
+    <Card className="group h-full transition-colors hover:border-primary/40">
+      <CardContent className="flex h-full flex-col p-5">
+        <Link href={openHref} className="flex h-full min-h-36 flex-col gap-3 focus-visible:outline-none">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="font-medium leading-tight group-hover:underline">{project.name}</h3>
-            <ChevronRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
+            <h3 className="min-w-0 truncate font-medium leading-tight">{project.name}</h3>
+            <ChevronRight
+              aria-hidden="true"
+              className="mt-0.5 size-4 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-primary"
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
             <ProviderBadge provider={project.source_provider} />
-            <AnalysisStateBadge state={project.latest_analysis?.state} />
+            <AnalysisStateBadge state={analysis?.state} />
           </div>
 
-          {connection ? (
-            <p className="text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">{connection.full_name}</span>
-              {" · "}
-              <GitBranch aria-hidden="true" className="inline size-3" /> {connection.ref}
-            </p>
-          ) : snapshot ? (
-            <p className="text-xs text-muted-foreground">
-              Uploaded archive snapshot ({snapshot.file_count ?? 0} files)
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">No snapshot yet</p>
-          )}
-
-          <p className="mt-auto text-xs text-muted-foreground">
-            {snapshot ? (
-              <>
-                Snapshot {formatDate(snapshot.created_at)} · {formatShortHash(commitSha, 10)}
-              </>
+          <div className="mt-auto space-y-1 text-xs text-muted-foreground">
+            {connection ? (
+              <p className="truncate">
+                <span className="font-medium text-foreground">{connection.full_name}</span>
+                {"  ·  "}
+                <GitBranch aria-hidden="true" className="inline size-3 align-baseline" />{" "}
+                {connection.ref}
+                {connection.visibility ? (
+                  <>
+                    {"  ·  "}
+                    <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                      {connection.visibility}
+                    </Badge>
+                  </>
+                ) : null}
+              </p>
+            ) : snapshot ? (
+              <p>Uploaded archive · {snapshot.file_count ?? 0} files</p>
             ) : (
-              <>Created {formatDate(project.created_at)}</>
+              <p>No snapshot yet</p>
             )}
-            {connection?.visibility ? (
-              <>
-                {" · "}
-                <Badge variant="secondary" className="px-1.5 py-0 text-[11px]">
-                  {connection.visibility}
-                </Badge>
-              </>
-            ) : null}
-          </p>
+            <p>
+              {snapshot ? (
+                <>
+                  Snapshot {formatDate(snapshot.created_at)}
+                  {commitSha ? (
+                    <>
+                      {"  ·  "}
+                      <code title={commitSha}>{formatShortHash(commitSha, 10)}</code>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <>Created {formatDate(project.created_at)}</>
+              )}
+            </p>
+          </div>
         </Link>
       </CardContent>
     </Card>

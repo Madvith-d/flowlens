@@ -40,8 +40,15 @@ changes must be made there first, coordinated between contributors.
 
 ## Frontend structure (owner: Sameeksha)
 
-- `src/app/` — Next.js App Router pages/layouts.
-- `src/components/` — shared UI components.
+- `src/app/` — Next.js App Router pages/layouts. All authenticated pages
+  render through a shared application shell (`src/components/layout/`):
+  a fixed 256px sidebar (collapsible, slide-out drawer below `lg`), a
+  sticky topbar with route-derived breadcrumbs, and a consistent
+  max-width-1440px page container.
+- `src/components/` — shared UI components: `layout/` (app shell, sidebar,
+  topbar, page header/container, breadcrumb and project navigation) and
+  `ui/` (shadcn-style primitives, including a keyboard-accessible tabs
+  component used by the graph side panel and the change-review page).
 - `src/features/` — feature modules (auth, projects, github, graph, impact,
   diff, coverage, reports, overview, source-evidence).
 - `src/lib/` — API client, utilities.

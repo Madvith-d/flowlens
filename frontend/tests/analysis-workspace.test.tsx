@@ -23,6 +23,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1/workspace",
   useParams: () => ({ project_id: "p1" }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
@@ -473,14 +474,16 @@ describe("project workspace", () => {
     renderPage();
     await flush();
 
-    const settingsLink = screen.getByRole("link", { name: /settings & snapshots/i });
+    const settingsLink = screen.getByRole("link", { name: /project settings/i });
     expect(settingsLink).toHaveAttribute("href", "/projects/p1");
     expect(screen.getByRole("link", { name: /project settings/i })).toHaveAttribute(
       "href",
       "/projects/p1"
     );
 
-    // The rest of the header shows project and workspace labels.
-    expect(screen.getByText("Workspace — analyze a snapshot and browse its symbols.")).toBeInTheDocument();
+    // The rest of the header shows the project identity and workspace tabs.
+    expect(screen.getByRole("heading", { name: "Service A" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Workspace" })).toBeInTheDocument();
   });
 });

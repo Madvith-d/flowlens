@@ -1,23 +1,22 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { ArrowLeft, LayoutDashboard } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageContainer } from "@/components/layout/page-container";
+import { ProjectNavigation } from "@/components/layout/project-navigation";
 import { useAsync } from "@/lib/use-async";
 import { getProject, listSnapshots } from "@/features/projects/projects-service";
 import { getAnalysis } from "@/features/analysis/analysis-service";
 import { isTerminalState } from "@/features/analysis/analysis-service";
 import { AnalysisOverview } from "@/features/overview/components/analysis-overview";
-import type { AnalysisRun, Project, Snapshot } from "@/types/api";
+import type { AnalysisRun, Snapshot } from "@/types/api";
 
 /**
- * Repository overview page (Upgrade 1, Phase 1) — the default landing
- * destination after a repository analysis completes.
+ * Repository overview page — the default landing destination after a
+ * repository analysis completes.
  *
  * The analysis id comes from the `?analysis=` query parameter or falls back
  * to the project's latest completed analysis. The overview renders only real
@@ -34,11 +33,13 @@ export default function ProjectOverviewPage() {
 
 function OverviewPageSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true" aria-label="Loading repository overview">
-      <Skeleton className="h-8 w-1/2" />
-      <Skeleton className="h-40 w-full" />
-      <Skeleton className="h-40 w-full" />
-    </div>
+    <PageContainer className="space-y-6">
+      <div className="space-y-6" aria-busy="true" aria-label="Loading repository overview">
+        <ProjectNavigation project={null} loading />
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    </PageContainer>
   );
 }
 
@@ -56,17 +57,21 @@ function ProjectOverviewPageContent() {
   }
 
   if (project.error) {
-    return /does not exist|not owned by you|not found/i.test(project.error) ? (
-      <ErrorState
-        title="Project not found"
-        message="This project does not exist or is not owned by you. Check the dashboard for your projects."
-      />
-    ) : (
-      <ErrorState
-        title="Could not load this project"
-        message={project.error}
-        onRetry={project.reload}
-      />
+    return (
+      <PageContainer>
+        {/does not exist|not owned by you|not found/i.test(project.error) ? (
+          <ErrorState
+            title="Project not found"
+            message="This project does not exist or is not owned by you. Check the dashboard for your projects."
+          />
+        ) : (
+          <ErrorState
+            title="Could not load this project"
+            message={project.error}
+            onRetry={project.reload}
+          />
+        )}
+      </PageContainer>
     );
   }
 
@@ -84,8 +89,8 @@ function ProjectOverviewPageContent() {
 
   if (!requestedAnalysisId) {
     return (
-      <div className="space-y-4">
-        <PageHeader projectId={projectId} projectName={projectData.name} />
+      <PageContainer className="space-y-6">
+        <ProjectNavigation project={projectData} />
         {latest ? (
           <EmptyState
             title="Analysis not finished"
@@ -109,24 +114,19 @@ function ProjectOverviewPageContent() {
             }}
           />
         )}
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <>
-      <PageHeader
-        projectId={projectId}
-        projectName={projectData.name}
-        analysisId={requestedAnalysisId}
-      />
+    <PageContainer className="space-y-6">
+      <ProjectNavigation project={projectData} analysisId={requestedAnalysisId} />
       <OverviewBody
         projectId={projectId}
         analysisId={requestedAnalysisId}
-        project={projectData}
         snapshots={snapshots.data?.items ?? null}
       />
-    </>
+    </PageContainer>
   );
 }
 
@@ -134,18 +134,21 @@ function ProjectOverviewPageContent() {
 function OverviewBody({
   projectId,
   analysisId,
-  project,
   snapshots,
 }: {
   projectId: string;
   analysisId: string;
-  project: Project;
   snapshots: Snapshot[] | null;
 }) {
   const analysis = useAsync(() => getAnalysis(analysisId), [analysisId]);
 
   if (analysis.loading) {
-    return <OverviewPageSkeleton />;
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading analysis">
+        <Skeleton className="h-8 w-2/3" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
   }
 
   if (analysis.error) {
@@ -186,47 +189,8 @@ function OverviewBody({
     <AnalysisOverview
       projectId={projectId}
       analysisId={analysisId}
-      project={project}
       analysis={run}
       snapshot={snapshot}
     />
-  );
-}
-
-/** Shared page header with back navigation. */
-function PageHeader({
-  projectId,
-  projectName,
-  analysisId,
-}: {
-  projectId: string;
-  projectName: string;
-  analysisId?: string | null;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href={`/projects/${projectId}/workspace`}>
-            <ArrowLeft aria-hidden="true" className="size-4" /> Back to workspace
-          </Link>
-        </Button>
-        <h1 className="mt-2 text-xl font-semibold tracking-tight">
-          <LayoutDashboard aria-hidden="true" className="mr-2 inline size-5" />
-          Overview — {projectName}
-        </h1>
-      </div>
-      <Button asChild variant="ghost" size="sm" className="-mr-2">
-        <Link
-          href={
-            analysisId
-              ? `/projects/${projectId}/graph?analysis=${analysisId}`
-              : `/projects/${projectId}/graph`
-          }
-        >
-          Open dependency graph
-        </Link>
-      </Button>
-    </div>
   );
 }

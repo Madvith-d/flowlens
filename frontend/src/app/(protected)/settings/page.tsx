@@ -2,24 +2,24 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { AccountCard } from "@/components/layout/account-card";
+import { PageContainer } from "@/components/layout/page-container";
+import { PageHeader } from "@/components/layout/page-header";
 import { useSession } from "@/features/auth/session-provider";
 
 /**
- * Settings (Phase 2B scope: account and session). Installations/repositories,
- * graph limits and exclusions are appended in later phases backed by their
- * real API endpoints.
+ * Settings (account and session scope). Installations/repositories, graph
+ * limits and exclusions are appended in later phases backed by their real
+ * API endpoints.
  */
 export default function SettingsPage() {
   const { user, logout } = useSession();
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted-foreground">
-          Account, session and FlowLens configuration.
-        </p>
-      </div>
+    <PageContainer className="max-w-3xl space-y-8">
+      <PageHeader
+        title="Settings"
+        description="Account, session and FlowLens configuration."
+      />
 
       {user ? <AccountCard user={user} /> : null}
 
@@ -51,6 +51,6 @@ export default function SettingsPage() {
           </button>
         </CardContent>
       </Card>
-    </div>
+    </PageContainer>
   );
 }

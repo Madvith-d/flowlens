@@ -6,6 +6,8 @@ import { FileArchive, GitBranch } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageContainer } from "@/components/layout/page-container";
+import { PageHeader } from "@/components/layout/page-header";
 import { GithubSourceForm } from "@/features/github/components/github-source-form";
 import { ZipUploadForm } from "@/features/projects/components/zip-upload-form";
 import type { Project } from "@/types/api";
@@ -13,8 +15,8 @@ import type { Project } from "@/types/api";
 type SourceKind = "zip" | "github";
 
 /**
- * Create-project source chooser (Phase 3B): pick ZIP upload or GitHub
- * repository connection. Both panes call real backend endpoints only.
+ * Create-project source chooser: pick ZIP upload or GitHub repository
+ * connection. Both panes call real backend endpoints only.
  */
 export default function NewProjectPage() {
   const router = useRouter();
@@ -25,15 +27,17 @@ export default function NewProjectPage() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Create a project</h1>
-        <p className="text-sm text-muted-foreground">
-          FlowLens analyzes a snapshot of your source code — a ZIP archive you upload, or a
-          GitHub repository the FlowLens App can read. Snapshots are immutable and your code
-          is never executed.
-        </p>
-      </div>
+    <PageContainer className="max-w-3xl space-y-8">
+      <PageHeader
+        title="Create a project"
+        description={
+          <>
+            FlowLens analyzes a snapshot of your source code — a ZIP archive you upload, or a
+            GitHub repository the FlowLens App can read. Snapshots are immutable and your code
+            is never executed.
+          </>
+        }
+      />
 
       <div
         role="tablist"
@@ -89,7 +93,7 @@ export default function NewProjectPage() {
           </section>
         )}
       </div>
-    </div>
+    </PageContainer>
   );
 }
 

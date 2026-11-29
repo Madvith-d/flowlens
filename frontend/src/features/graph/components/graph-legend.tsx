@@ -1,8 +1,9 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChevronDown, Info } from "lucide-react";
 
 /**
- * Graph legend. Encodes every visual distinction in text next to a swatch —
- * status is never carried by color alone. Node kind colors/shapes mirror
+ * Graph legend as a compact expandable disclosure (no permanent card).
+ * Encodes every visual distinction in text next to a swatch — status is
+ * never carried by color alone. Node kind colors/shapes mirror
  * `graph-canvas.tsx`.
  */
 export function GraphLegend({
@@ -13,12 +14,16 @@ export function GraphLegend({
   showCoverage?: boolean;
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Legend</CardTitle>
-        <CardDescription>What the canvas symbols and lines mean.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <details className="group text-left">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <Info aria-hidden="true" className="size-3.5" />
+        Legend
+        <ChevronDown
+          aria-hidden="true"
+          className="size-3.5 transition-transform group-open:rotate-180"
+        />
+      </summary>
+      <div className="mt-2 grid gap-5 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-3">
         <div>
           <p className="mb-1.5 text-sm font-medium">Node kinds</p>
           <ul className="space-y-1 text-sm">
@@ -125,11 +130,11 @@ export function GraphLegend({
             </p>
           </div>
         ) : null}
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground sm:col-span-2 xl:col-span-3">
           Edges are statically inferred and some may be ambiguous or unresolved —
           FlowLens shows this uncertainty instead of inventing relationships.
         </p>
-      </CardContent>
-    </Card>
+      </div>
+    </details>
   );
 }

@@ -1,23 +1,23 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Network, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageContainer } from "@/components/layout/page-container";
+import { ProjectNavigation } from "@/components/layout/project-navigation";
 import { useAsync } from "@/lib/use-async";
 import { getProject } from "@/features/projects/projects-service";
 import { GraphWorkspace } from "@/features/graph/components/graph-workspace";
 
 /**
- * Dependency graph page (Phase 5B). The analysis id comes from the
- * `?analysis=` query parameter (linked from the workspace after a completed
- * run) or falls back to the project's latest completed analysis. Without a
- * completed analysis there is nothing to draw — the page says so instead of
- * rendering an empty fake graph.
+ * Dependency graph page. The analysis id comes from the `?analysis=` query
+ * parameter (linked from the workspace after a completed run) or falls back
+ * to the project's latest completed analysis. Without a completed analysis
+ * there is nothing to draw — the page says so instead of rendering an empty
+ * fake graph.
  */
 export default function ProjectGraphPage() {
   return (
@@ -29,10 +29,13 @@ export default function ProjectGraphPage() {
 
 function GraphPageSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true" aria-label="Loading dependency graph page">
-      <Skeleton className="h-8 w-1/2" />
-      <Skeleton className="h-[420px] w-full" />
-    </div>
+    <PageContainer variant="full" className="space-y-4">
+      <div className="space-y-4" aria-busy="true" aria-label="Loading dependency graph page">
+        <ProjectNavigation project={null} loading />
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-[420px] w-full" />
+      </div>
+    </PageContainer>
   );
 }
 
@@ -57,17 +60,21 @@ function ProjectGraphPageContent() {
   }
 
   if (project.error) {
-    return /does not exist|not owned by you|not found/i.test(project.error) ? (
-      <ErrorState
-        title="Project not found"
-        message="This project does not exist or is not owned by you. Check the dashboard for your projects."
-      />
-    ) : (
-      <ErrorState
-        title="Could not load this project"
-        message={project.error}
-        onRetry={project.reload}
-      />
+    return (
+      <PageContainer>
+        {/does not exist|not owned by you|not found/i.test(project.error) ? (
+          <ErrorState
+            title="Project not found"
+            message="This project does not exist or is not owned by you. Check the dashboard for your projects."
+          />
+        ) : (
+          <ErrorState
+            title="Could not load this project"
+            message={project.error}
+            onRetry={project.reload}
+          />
+        )}
+      </PageContainer>
     );
   }
 
@@ -86,11 +93,8 @@ function ProjectGraphPageContent() {
 
   if (!analysisId) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-xl font-semibold tracking-tight">
-          <Network aria-hidden="true" className="mr-2 inline size-5" />
-          Dependency graph — {projectData.name}
-        </h1>
+      <PageContainer className="space-y-6">
+        <ProjectNavigation project={projectData} />
         {latest ? (
           <EmptyState
             icon={TriangleAlert}
@@ -115,18 +119,15 @@ function ProjectGraphPageContent() {
             }}
           />
         )}
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/dashboard">All projects</Link>
-        </Button>
-      </div>
+      </PageContainer>
     );
   }
 
   return (
     <GraphWorkspace
+      project={projectData}
       projectId={projectId}
       analysisId={analysisId}
-      projectName={projectData.name}
       initialView={initialView}
       initialSelectedNodeId={nodeParam}
     />

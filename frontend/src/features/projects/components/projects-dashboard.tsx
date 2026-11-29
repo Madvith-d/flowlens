@@ -5,7 +5,8 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { PageContainer } from "@/components/layout/page-container";
+import { PageHeader } from "@/components/layout/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { ProjectCard } from "@/features/projects/components/project-card";
@@ -13,48 +14,45 @@ import { listProjects } from "@/features/projects/projects-service";
 import { useAsync } from "@/lib/use-async";
 
 /**
- * Projects dashboard: the current user's projects with provider badges,
- * repository/ref metadata, latest snapshot, and latest analysis status
- * (Phase 3B). Loading, error, empty, and multi-page list states are real,
- * backend-driven states.
+ * Projects dashboard — the central entry point to FlowLens. Lists the
+ * current user's projects with provider, repository/ref metadata, latest
+ * snapshot, and analysis status, all from the real `GET /projects` response.
+ * Loading, error, empty, and pagination states are backend-driven.
  */
 export function ProjectsDashboard() {
   const [page, setPage] = React.useState(1);
   const { data, loading, error, reload } = useAsync(() => listProjects({ page }), [page]);
 
   const totalPages = data?.pagination.total_pages ?? 1;
+  const total = data?.pagination.total ?? 0;
   const hasProjects = (data?.items.length ?? 0) > 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Projects</h1>
-          <p className="text-sm text-muted-foreground">
-            Your analysis workspaces — created from a GitHub repository or a ZIP upload.
-          </p>
-        </div>
-        <Button asChild>
-          <Link href="/projects/new">
-            <Plus aria-hidden="true" className="size-4" /> New project
-          </Link>
-        </Button>
-      </div>
+    <PageContainer className="space-y-8">
+      <PageHeader
+        title="Your workspace"
+        description="Manage your Python repositories and explore their dependencies."
+        actions={
+          <Button asChild>
+            <Link href="/projects/new">
+              <Plus aria-hidden="true" className="size-4" /> New project
+            </Link>
+          </Button>
+        }
+      />
 
       {loading ? (
         <div
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
           aria-busy="true"
           aria-label="Loading projects"
         >
           {Array.from({ length: 3 }).map((_, i) => (
-            <Card key={i}>
-              <CardContent className="space-y-3 p-4">
-                <Skeleton className="h-5 w-2/3" />
-                <Skeleton className="h-4 w-1/2" />
-                <Skeleton className="h-4 w-1/3" />
-              </CardContent>
-            </Card>
+            <div key={i} className="rounded-lg border bg-card p-5">
+              <Skeleton className="h-5 w-2/3" />
+              <Skeleton className="mt-3 h-4 w-1/3" />
+              <Skeleton className="mt-6 h-4 w-1/2" />
+            </div>
           ))}
         </div>
       ) : error ? (
@@ -68,10 +66,20 @@ export function ProjectsDashboard() {
         <EmptyState
           title="No projects yet"
           description="Create your first project by uploading a ZIP archive of a Python project or by connecting a GitHub repository through the FlowLens app."
+          action={{
+            label: "Create a project",
+            onClick: () => {
+              window.location.assign("/projects/new");
+            },
+          }}
         />
       ) : data ? (
         <>
-          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <p className="text-sm text-muted-foreground" aria-live="polite">
+            {total} {total === 1 ? "project" : "projects"}
+          </p>
+
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {data.items.map((project) => (
               <li key={project.id}>
                 <ProjectCard project={project} />
@@ -79,39 +87,33 @@ export function ProjectsDashboard() {
             ))}
           </ul>
 
-          <div className="border-t pt-4">
-            {totalPages > 1 ? (
-              <nav aria-label="Projects pagination" className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">
-                  Page {data.pagination.page} of {totalPages} · {data.pagination.total} projects
-                </p>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page <= 1}
-                  >
-                    <ChevronLeft aria-hidden="true" className="size-4" /> Previous
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={page >= totalPages}
-                  >
-                    Next <ChevronRight aria-hidden="true" className="size-4" />
-                  </Button>
-                </div>
-              </nav>
-            ) : (
+          {totalPages > 1 ? (
+            <nav aria-label="Projects pagination" className="flex items-center justify-between">
               <p className="text-sm text-muted-foreground">
-                {data.pagination.total} {data.pagination.total === 1 ? "project" : "projects"}
+                Page {data.pagination.page} of {totalPages}
               </p>
-            )}
-          </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1}
+                >
+                  <ChevronLeft aria-hidden="true" className="size-4" /> Previous
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages}
+                >
+                  Next <ChevronRight aria-hidden="true" className="size-4" />
+                </Button>
+              </div>
+            </nav>
+          ) : null}
         </>
       ) : null}
-    </div>
+    </PageContainer>
   );
 }

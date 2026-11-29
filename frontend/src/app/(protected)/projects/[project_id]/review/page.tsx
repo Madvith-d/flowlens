@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { ArrowLeft, FileDiff, TriangleAlert } from "lucide-react";
+import { FileDiff, FileText, ShieldCheck, TriangleAlert } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState } from "@/components/ui/states";
-import { Skeleton } from "@/components/ui/skeleton";
+import { PageContainer } from "@/components/layout/page-container";
+import { ProjectNavigation } from "@/components/layout/project-navigation";
+import { TabPanel, TabTrigger, TabsList } from "@/components/ui/tabs";
 import { useAsync } from "@/lib/use-async";
 import { getProject } from "@/features/projects/projects-service";
 import { CoveragePanel } from "@/features/coverage/components/coverage-panel";
@@ -15,12 +15,24 @@ import { DiffReviewPanel } from "@/features/diff/components/diff-review-panel";
 import { ReportsPanel } from "@/features/reports/components/reports-panel";
 import type { DiffResult } from "@/types/api";
 
+type ReviewTab = "diff" | "coverage" | "reports";
+
+const TABS: ReadonlyArray<{ key: ReviewTab; label: string; step: string }> = [
+  { key: "diff", label: "Diff analysis", step: "Review code changes" },
+  { key: "coverage", label: "Test coverage", step: "Check available coverage" },
+  { key: "reports", label: "Impact report", step: "Generate the report" },
+];
+
 /**
- * Review page (Phase 7B): coverage attach, diff review, and report export
- * for one completed analysis. The analysis id comes from `?analysis=` or
- * falls back to the project's latest completed analysis — the same rule as
- * the graph page. Without a completed analysis there is nothing to review:
- * the page says so instead of rendering inert actions.
+ * Change review workspace (diff review, coverage, report export for one
+ * completed analysis), organized as one workflow: review changes → inspect
+ * affected symbols → check coverage → generate the impact report.
+ *
+ * The analysis id comes from `?analysis=` or falls back to the project's
+ * latest completed analysis. Without a completed analysis there is nothing
+ * to review: the page says so instead of rendering inert actions. All three
+ * panels stay mounted while tabs switch, so in-flight state (an uploaded
+ * coverage artifact, the latest diff result) is preserved.
  */
 export default function ProjectReviewPage() {
   return (
@@ -32,11 +44,12 @@ export default function ProjectReviewPage() {
 
 function ReviewPageSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true" aria-label="Loading review page">
-      <Skeleton className="h-8 w-1/2" />
-      <Skeleton className="h-52 w-full" />
-      <Skeleton className="h-52 w-full" />
-    </div>
+    <PageContainer className="space-y-6">
+      <div className="space-y-6" aria-busy="true" aria-label="Loading review page">
+        <ProjectNavigation project={null} loading />
+        <div className="h-52 animate-pulse rounded-lg border bg-muted/30" />
+      </div>
+    </PageContainer>
   );
 }
 
@@ -48,6 +61,8 @@ function ProjectReviewPageContent() {
 
   const project = useAsync(() => getProject(projectId), [projectId]);
 
+  const [activeTab, setActiveTab] = React.useState<ReviewTab>("diff");
+
   // Latest real diff result flows from the diff panel into the reports
   // panel (target scoping) — never the other way around.
   const [diffResult, setDiffResult] = React.useState<DiffResult | null>(null);
@@ -57,17 +72,21 @@ function ProjectReviewPageContent() {
   }
 
   if (project.error) {
-    return /does not exist|not owned by you|not found/i.test(project.error) ? (
-      <ErrorState
-        title="Project not found"
-        message="This project does not exist or is not owned by you. Check the dashboard for your projects."
-      />
-    ) : (
-      <ErrorState
-        title="Could not load this project"
-        message={project.error}
-        onRetry={project.reload}
-      />
+    return (
+      <PageContainer>
+        {/does not exist|not owned by you|not found/i.test(project.error) ? (
+          <ErrorState
+            title="Project not found"
+            message="This project does not exist or is not owned by you. Check the dashboard for your projects."
+          />
+        ) : (
+          <ErrorState
+            title="Could not load this project"
+            message={project.error}
+            onRetry={project.reload}
+          />
+        )}
+      </PageContainer>
     );
   }
 
@@ -86,11 +105,8 @@ function ProjectReviewPageContent() {
 
   if (!analysisId) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-xl font-semibold tracking-tight">
-          <FileDiff aria-hidden="true" className="mr-2 inline size-5" />
-          Review changes — {projectData.name}
-        </h1>
+      <PageContainer className="space-y-6">
+        <ProjectNavigation project={projectData} />
         {latest ? (
           <EmptyState
             icon={TriangleAlert}
@@ -115,52 +131,71 @@ function ProjectReviewPageContent() {
             }}
           />
         )}
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/dashboard">All projects</Link>
-        </Button>
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button asChild variant="ghost" size="sm" className="-ml-2">
-          <Link href={`/projects/${projectId}/workspace`}>
-            <ArrowLeft aria-hidden="true" className="size-4" /> Back to workspace
-          </Link>
-        </Button>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="ghost" size="sm">
-            <Link href={`/projects/${projectId}/graph?analysis=${analysisId}`}>
-              Open dependency graph
-            </Link>
-          </Button>
-          <Button asChild variant="ghost" size="sm" className="-mr-2">
-            <Link href="/dashboard">All projects</Link>
-          </Button>
-        </div>
-      </div>
+    <PageContainer className="space-y-6">
+      <ProjectNavigation project={projectData} analysisId={analysisId} />
 
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">
-          <FileDiff aria-hidden="true" className="mr-2 inline size-5" />
-          Review changes — {projectData.name}
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Attach Coverage.py data, review a unified diff against this analysis, and export a
-          Markdown report.{" "}
+        <p className="max-w-3xl text-sm text-muted-foreground">
+          Review code changes against this analysis, inspect the affected symbols, check
+          the available Coverage.py data, then generate the Markdown impact report.{" "}
           <code className="text-xs" title={analysisId}>
             analysis {analysisId.slice(0, 8)}
           </code>
         </p>
       </div>
 
-      <CoveragePanel analysisId={analysisId} />
+      <TabsList label="Change review sections">
+        {TABS.map((tab) => (
+          <TabTrigger
+            key={tab.key}
+            id={`review-tab-${tab.key}`}
+            panelId={`review-panel-${tab.key}`}
+            active={activeTab === tab.key}
+            onSelect={() => setActiveTab(tab.key)}
+          >
+            {tab.key === "diff" ? (
+              <FileDiff aria-hidden="true" className="size-4" />
+            ) : tab.key === "coverage" ? (
+              <ShieldCheck aria-hidden="true" className="size-4" />
+            ) : (
+              <FileText aria-hidden="true" className="size-4" />
+            )}
+            {tab.label}
+          </TabTrigger>
+        ))}
+      </TabsList>
 
-      <DiffReviewPanel analysisId={analysisId} onResult={setDiffResult} />
+      {/* Step 1 — diff review: which symbols the changes touch. */}
+      <TabPanel
+        id="review-panel-diff"
+        labelledby="review-tab-diff"
+        active={activeTab === "diff"}
+      >
+        <DiffReviewPanel analysisId={analysisId} onResult={setDiffResult} />
+      </TabPanel>
 
-      <ReportsPanel analysisId={analysisId} diffScope={diffResult} />
-    </div>
+      {/* Step 2 — coverage for the analyzed symbols. */}
+      <TabPanel
+        id="review-panel-coverage"
+        labelledby="review-tab-coverage"
+        active={activeTab === "coverage"}
+      >
+        <CoveragePanel analysisId={analysisId} />
+      </TabPanel>
+
+      {/* Step 3 — Markdown impact report generation and download. */}
+      <TabPanel
+        id="review-panel-reports"
+        labelledby="review-tab-reports"
+        active={activeTab === "reports"}
+      >
+        <ReportsPanel analysisId={analysisId} diffScope={diffResult} />
+      </TabPanel>
+    </PageContainer>
   );
 }

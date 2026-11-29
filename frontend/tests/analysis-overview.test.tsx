@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import { AnalysisOverview } from "@/features/overview/components/analysis-overview";
-import type { AnalysisOverview as AnalysisOverviewData, AnalysisRun, Project, Snapshot } from "@/types/api";
+import type { AnalysisOverview as AnalysisOverviewData, AnalysisRun, Snapshot } from "@/types/api";
 
 /**
  * Upgrade 1 Phase 1 overview tests: rendering from real (mocked) API
@@ -94,19 +94,6 @@ function overviewFixture(): AnalysisOverviewData {
   };
 }
 
-function projectFixture(): Project {
-  return {
-    id: "p1",
-    name: "Sample Project",
-    source_provider: "upload",
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-    github_connection: null,
-    latest_snapshot: null,
-    latest_analysis: null,
-  };
-}
-
 function analysisFixture(): AnalysisRun {
   return {
     id: "a1",
@@ -150,7 +137,6 @@ function renderOverview() {
     <AnalysisOverview
       projectId="p1"
       analysisId="a1"
-      project={projectFixture()}
       analysis={analysisFixture()}
       snapshot={snapshotFixture()}
     />
@@ -182,7 +168,10 @@ describe("analysis overview", () => {
     expect(screen.getByTestId("quality-warnings")).toHaveTextContent("1");
 
     expect(screen.getByText("app.main:main")).toBeInTheDocument();
-    expect(screen.getByText(/2 incoming/)).toBeInTheDocument();
+    // Hotspots render as a table: incoming/outgoing counts per row.
+    const hotspotRow = screen.getAllByTestId("overview-hotspot")[0];
+    expect(within(hotspotRow).getAllByText("2").length).toBeGreaterThan(0);
+    expect(within(hotspotRow).getByText("app/main.py")).toBeInTheDocument();
     // The hotspot caveat is stated explicitly, not implied.
     expect(
       screen.getByText(/potential change-impact hotspots/i)
@@ -193,7 +182,6 @@ describe("analysis overview", () => {
     fetchMock.mockResolvedValue(json(overviewFixture()));
 
     renderOverview();
-    const user = userEvent.setup();
     const links = await screen.findAllByRole("link", { name: "View in graph" });
     expect(links[0]).toHaveAttribute(
       "href",

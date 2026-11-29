@@ -1,9 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, LayoutDashboard, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -13,11 +12,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/states";
+import { PageContainer } from "@/components/layout/page-container";
+import { ProjectNavigation } from "@/components/layout/project-navigation";
 import { ApiError } from "@/lib/api-error";
 import { formatDateTime, formatShortHash } from "@/lib/format";
 import { errorMessage, useAsync } from "@/lib/use-async";
-import { AnalysisStateBadge } from "@/features/projects/components/analysis-state-badge";
-import { ProviderBadge } from "@/features/projects/components/provider-badge";
 import { DisconnectDialog } from "@/features/projects/components/disconnect-dialog";
 import {
   disconnectGithubConnection,
@@ -28,8 +27,9 @@ import {
 import type { Project, Snapshot } from "@/types/api";
 
 /**
- * Project detail / settings screen (Phase 3B): source provenance, snapshot
- * history, and GitHub connection management (refresh / disconnect).
+ * Project detail / settings screen: source provenance, snapshot history, and
+ * GitHub connection management (refresh / disconnect). Rendered through the
+ * shared project navigation so the project identity stays consistent.
  */
 export default function ProjectDetailPage() {
   const params = useParams<{ project_id: string }>();
@@ -54,13 +54,7 @@ export default function ProjectDetailPage() {
   const projectData = project.data;
 
   return (
-    <div className="space-y-6">
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href="/dashboard">
-          <ArrowLeft aria-hidden="true" className="size-4" /> Back to projects
-        </Link>
-      </Button>
-
+    <PageContainer className="space-y-6">
       {createdNotice ? (
         <Alert variant="success">
           <AlertTitle>Project created</AlertTitle>
@@ -72,8 +66,8 @@ export default function ProjectDetailPage() {
       ) : null}
 
       {project.loading ? (
-        <div className="space-y-4" aria-busy="true" aria-label="Loading project">
-          <Skeleton className="h-8 w-1/2" />
+        <div className="space-y-6" aria-busy="true" aria-label="Loading project">
+          <ProjectNavigation project={null} loading />
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
         </div>
@@ -92,23 +86,9 @@ export default function ProjectDetailPage() {
         )
       ) : projectData ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">{projectData.name}</h1>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <ProviderBadge provider={projectData.source_provider} />
-                <AnalysisStateBadge state={projectData.latest_analysis?.state} />
-              </div>
-            </div>
-            <Button asChild size="sm">
-              <Link href={`/projects/${projectId}/workspace`}>
-                <LayoutDashboard aria-hidden="true" className="size-4" />
-                Open workspace
-              </Link>
-            </Button>
-          </div>
+          <ProjectNavigation project={projectData} active="settings" />
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <ProvenanceCard data={projectData} />
             <SnapshotHistoryCard
               loading={snapshots.loading}
@@ -145,7 +125,7 @@ export default function ProjectDetailPage() {
           ) : null}
         </>
       ) : null}
-    </div>
+    </PageContainer>
   );
 }
 

@@ -2,8 +2,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import type { AnalysisOverview } from "@/types/api";
 
 /**
- * Section B — repository statistics as compact, consistent stat cards.
- * Every number comes from the backend overview payload.
+ * Section B — repository statistics. One surface with hairline dividers:
+ * compact, scannable metric cells. Every number comes from the backend
+ * overview payload.
  */
 export function RepositoryStats({ summary }: { summary: AnalysisOverview["summary"] }) {
   const stats: ReadonlyArray<{ key: string; label: string; value: number; hint: string }> = [
@@ -30,13 +31,9 @@ export function RepositoryStats({ summary }: { summary: AnalysisOverview["summar
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3 xl:grid-cols-6">
             {stats.map((stat) => (
-              <div
-                key={stat.key}
-                className="rounded-lg border bg-card p-3"
-                data-testid={`overview-stat-${stat.key}`}
-              >
+              <div key={stat.key} className="bg-card p-4" data-testid={`overview-stat-${stat.key}`}>
                 <dd className="text-2xl font-semibold tabular-nums">{stat.value}</dd>
                 <dt className="mt-0.5 text-xs font-medium" title={stat.hint}>
                   {stat.label}

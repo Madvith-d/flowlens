@@ -3,7 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import { GraphWorkspace } from "@/features/graph/components/graph-workspace";
-import type { GraphEdge, GraphNode, GraphResponse, ImpactResult, RiskFactor } from "@/types/api";
+import type { GraphEdge, GraphNode, GraphResponse, Project, ImpactResult, RiskFactor } from "@/types/api";
+
+/** Minimal real-shaped project for the shared project navigation. */
+const TEST_PROJECT: Project = {
+  id: "p1",
+  name: "Service A",
+  source_provider: "github",
+  created_at: "2025-06-01T10:00:00Z",
+  updated_at: "2025-06-01T10:00:00Z",
+};
+
 
 /**
  * Phase 6B impact visualization tests, rendered through the graph workspace
@@ -13,6 +23,10 @@ import type { GraphEdge, GraphNode, GraphResponse, ImpactResult, RiskFactor } fr
  * (request shape, direct/indirect rendering, risk display, paths, honest
  * states), not pixel layout.
  */
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects/p1/graph",
+}));
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => (
@@ -238,16 +252,18 @@ async function addTargetAndRun(user: ReturnType<typeof userEvent.setup>) {
 
 /** Selects n1 via the accessible table view (no canvas interaction needed). */
 async function selectTargetNode(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("radio", { name: /table \(accessible list view\)/i }));
+  await user.click(screen.getByTitle("Table (accessible list view)"));
   const nodesTable = await screen.findByRole("table", { name: /graph nodes/i });
   await user.click(within(nodesTable).getByText("app.core:load_data"));
+  // The impact controls live behind the side panel's Impact tab.
+  await user.click(screen.getByRole("tab", { name: "Impact" }));
 }
 
 describe("impact panel (Phase 6B)", () => {
   it("runs impact for the selected node and renders the response verbatim", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
 
@@ -292,7 +308,7 @@ describe("impact panel (Phase 6B)", () => {
   it("sends the chosen direction and traversal depth", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
 
@@ -311,7 +327,7 @@ describe("impact panel (Phase 6B)", () => {
   it("renders the backend risk score and factor breakdown without recalculating", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -365,7 +381,7 @@ describe("impact panel (Phase 6B)", () => {
   it("renders an empty state when nothing is impacted", async () => {
     fetchMock.mockImplementation(defaultHandler(impactResult({ impacted: [], warnings: [] })));
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -405,7 +421,7 @@ describe("impact panel (Phase 6B)", () => {
       return json(target);
     });
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -446,7 +462,7 @@ describe("impact panel (Phase 6B)", () => {
       return json(target);
     });
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -464,7 +480,7 @@ describe("impact panel (Phase 6B)", () => {
   it("shows the partial-impact alert when the server truncated the result", async () => {
     fetchMock.mockImplementation(defaultHandler(impactResult({ truncated: true })));
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -476,7 +492,7 @@ describe("impact panel (Phase 6B)", () => {
   it("selects an impacted node in the graph and shows its representative paths", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -561,7 +577,7 @@ describe("impact panel (Phase 6B)", () => {
     });
     fetchMock.mockImplementation(defaultHandler(withSteps));
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -588,7 +604,7 @@ describe("impact panel (Phase 6B)", () => {
   it("shows missing path edges as bare ids instead of reconstructing them", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -614,7 +630,7 @@ describe("impact panel (Phase 6B)", () => {
   it("renders impact status in the accessible table view and legend as text", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
@@ -629,7 +645,7 @@ describe("impact panel (Phase 6B)", () => {
     expect(within(targetRow).getByText("target")).toBeInTheDocument();
 
     // The canvas legend restates the same meaning in text (never color-only).
-    await user.click(screen.getByRole("radio", { name: /^canvas$/i }));
+    await user.click(screen.getByTitle("Canvas view"));
     expect(await screen.findByText(/impact target — solid blue outline/i)).toBeInTheDocument();
     expect(screen.getByText(/direct impact — solid green outline/i)).toBeInTheDocument();
     expect(screen.getByText(/indirect impact — dashed amber outline/i)).toBeInTheDocument();
@@ -638,7 +654,7 @@ describe("impact panel (Phase 6B)", () => {
   it("removes a target chip and clears a stale result", async () => {
     fetchMock.mockImplementation(defaultHandler());
 
-    render(<GraphWorkspace projectId="p1" analysisId="a1" projectName="Service A" />);
+    render(<GraphWorkspace projectId="p1" analysisId="a1" project={TEST_PROJECT} />);
     const user = userEvent.setup();
     await selectTargetNode(user);
     await addTargetAndRun(user);
