@@ -46,10 +46,28 @@ def test_chat_completion_request_and_parsing():
         )
 
     client = make_client(handler)
-    result = client.complete([ChatMessage(role="user", content="hi")])
+    tools = [
+        ToolDefinition(
+            name="search_code",
+            description="Search the indexed repository.",
+            parameters_schema={"type": "object", "properties": {"query": {"type": "string"}}},
+        )
+    ]
+    result = client.complete([ChatMessage(role="user", content="hi")], tools)
     assert captured["url"].endswith("/chat/completions")
     assert captured["auth"] == "Bearer test-key"
     assert captured["body"]["model"] == settings_model(client)
+    # Wire format for tools: one function entry per ToolDefinition.
+    assert captured["body"]["tools"] == [
+        {
+            "type": "function",
+            "function": {
+                "name": "search_code",
+                "description": "Search the indexed repository.",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            },
+        }
+    ]
     assert result.message.content == "Hello!"
     assert result.prompt_tokens == 10
 
@@ -151,6 +169,78 @@ def test_timeout_is_transient():
     client = MistralClient(settings, http_client=httpx.Client(transport=transport))
     with pytest.raises(ProviderTransientError):
         client.complete([ChatMessage(role="user", content="hi")])
+
+
+def test_stream_iteration_parses_tokens_and_tool_calls():
+    """End-to-end iteration of the real SSE parser over an httpx response —
+    pins the streaming path the agent relies on (a regression here only
+    fails against the live provider, not against chat fakes).
+    """
+    captured = {}
+
+    def sse_line(payload: dict) -> str:
+        return f"data: {json.dumps(payload)}\n\n"
+
+    body = (
+        sse_line(
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {"index": 0, "id": "call_1", "function": {"name": "search_code", "arguments": "{\"qu"}}
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+        + sse_line(
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {"index": 0, "function": {"arguments": "ery\":\"auth\"}"}}
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+        + sse_line({"choices": [{"delta": {"content": "Hello"}}]})
+        + sse_line({"choices": [{"delta": {"content": " world"}, "finish_reason": "tool_calls"}]})
+        + "data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, content=body.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    client = make_client(handler)
+    tools = [ToolDefinition(name="search_code", description="search", parameters_schema={"type": "object"})]
+    stream = client.stream(
+        [ChatMessage(role="user", content="hi")],
+        tools,
+    )
+    tokens = []
+    result = None
+    for event in stream:
+        if event.token:
+            tokens.append(event.token)
+        if event.result is not None:
+            result = event.result
+
+    assert captured["url"].endswith("/chat/completions")
+    assert captured["body"]["stream"] is True
+    assert captured["body"]["tools"][0]["function"]["name"] == "search_code"
+    assert "".join(tokens) == "Hello world"
+    assert result is not None
+    assert result.message.content == "Hello world"
+    assert len(result.message.tool_calls) == 1
+    call = result.message.tool_calls[0]
+    assert (call.id, call.name, call.arguments_json) == ("call_1", "search_code", '{"query":"auth"}')
 
 
 def test_embedding_request_and_dimension_from_response():

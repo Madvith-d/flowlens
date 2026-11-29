@@ -114,19 +114,6 @@ def create_app(
     app.state.rag_vector_store = vector_store
     app.state.rag_completion_hook = rag_indexing.analysis_completion_hook()
 
-    def recover_interrupted_indexing() -> None:
-        # Startup recovery: indexing rows left QUEUED/RUNNING by a previous
-        # process are marked failed so users can retry them.
-        try:
-            recovered = rag_indexing.recover_interrupted()
-            if recovered:
-                logger.info(
-                    "reset interrupted repository indexes",
-                    extra={"context": {"recovered": recovered}},
-                )
-        except Exception:
-            logger.exception("index recovery failed at startup")
-
     # Middleware order matters: request IDs must wrap everything; origin checks
     # and CORS wrap the router.
     app.add_middleware(RequestContextMiddleware)

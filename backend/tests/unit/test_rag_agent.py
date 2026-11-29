@@ -16,6 +16,7 @@ from app.models.analysis import DependencyEdge, SourceFile, Symbol
 from app.models.projects import AnalysisRun, Project, SourceSnapshot
 from app.models.rag import RepositoryChunk, RepositoryIndex
 from app.models.user import User
+from app.services.ai.base import ToolDefinition
 from app.services.ai.chat import ChatService
 from app.services.rag.agent import RepositoryAgent
 from app.services.rag.context_builder import ContextBuilder
@@ -273,6 +274,31 @@ def test_simple_answer_without_tools(rag_session, rag_settings):
     assert "main is the entry point." == "".join(tokens)
     citations = [e for e in events if e["event"] == "citations"][0]["data"]["citations"]
     assert any(c["file_path"] == "app/main.py" for c in citations)
+
+
+def test_agent_offers_provider_compatible_tool_definitions(rag_session, rag_settings):
+    """The real MistralClient accesses .name/.description/.parameters_schema
+    on every offered tool; the agent must pass ToolDefinition objects (a
+    regression here only fails against the live provider, not the fakes).
+    """
+    session, factory = rag_session
+    fake = FakeMistralClient(rag_settings)
+    fake.queue_answer("Answer without tools.")
+    run_agent(session, factory, rag_settings, fake, FakeQdrantStore(), "What does main do?")
+    offered = fake.chat_calls[0]["tools"]
+    assert offered, "tools must be offered while the budget is unused"
+    for tool in offered:
+        assert isinstance(tool, ToolDefinition), type(tool)
+        assert tool.name and tool.description and isinstance(tool.parameters_schema, dict)
+    assert {tool.name for tool in offered} == {
+        "search_code",
+        "get_symbol",
+        "get_source",
+        "get_callers",
+        "get_dependencies",
+        "get_impact",
+        "get_file_outline",
+    }
 
 
 def test_single_tool_call_round(rag_session, rag_settings):

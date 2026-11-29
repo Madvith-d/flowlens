@@ -38,6 +38,14 @@ SESSION_COOKIE = "flowlens_session"
 TEST_ACCESS_TOKEN = "test-access-token-abc123"
 TEST_REFRESH_TOKEN = "test-refresh-token-def456"
 
+# Tests must be hermetic: never load the developer's backend/.env. A real
+# MISTRAL_API_KEY there would enable the analysis-completion indexing hook
+# during ordinary integration tests, spawning live provider traffic and
+# background workers on StaticPool in-memory engines (which segfaults).
+# Shell/CI-provided environment variables still apply; only the dotenv
+# file is ignored.
+Settings.model_config["env_file"] = None
+
 OWNED_INSTALLATION = 5001
 FOREIGN_INSTALLATION = 6002
 EXPIRED_TOKEN_INSTALLATION = 5999

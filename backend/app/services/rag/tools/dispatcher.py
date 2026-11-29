@@ -92,13 +92,3 @@ def execute_tool(spec: ToolSpec, ctx: ToolContext, arguments_json: str) -> dict:
         return {"ok": False, "error": f"Tool {spec.name} failed: {message[:300]}"}
 
 
-def to_definition(spec: ToolSpec) -> dict:
-    """Mistral tool definition payload for one tool."""
-    return {
-        "type": "function",
-        "function": {
-            "name": spec.name,
-            "description": spec.description,
-            "parameters": spec.parameters_schema,
-        },
-    }

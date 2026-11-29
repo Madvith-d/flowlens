@@ -49,9 +49,16 @@ class MistralChatStream:
     when the iterator is exhausted or garbage collected.
     """
 
-    def __init__(self, response: httpx.Response, model: str, close_client: bool = False) -> None:
+    def __init__(
+        self,
+        response: httpx.Response,
+        model: str,
+        client: httpx.Client | None = None,
+        close_client: bool = False,
+    ) -> None:
         self._response = response
         self._model = model
+        self._client = client
         self._close_client = close_client
 
     def _close(self) -> None:
@@ -59,9 +66,9 @@ class MistralChatStream:
             self._response.close()
         except Exception:  # pragma: no cover - defensive cleanup
             pass
-        if self._close_client:
+        if self._close_client and self._client is not None:
             try:
-                self._response._client.close()  # noqa: SLF001 - owned transport
+                self._client.close()  # owned transport
             except Exception:  # pragma: no cover - defensive cleanup
                 pass
 
@@ -70,43 +77,42 @@ class MistralChatStream:
         tool_calls: dict[int, dict[str, str]] = {}
         finish_reason: str | None = None
         try:
-            with self._response:
-                for line in self._response.iter_lines():
-                    if not line or not line.startswith("data:"):
+            for line in self._response.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[len("data:") :].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(payload)
+                except json.JSONDecodeError as exc:
+                    raise ProviderResponseError("Malformed stream chunk.") from exc
+                if not isinstance(chunk, dict):
+                    raise ProviderResponseError("Unexpected stream chunk shape.")
+                for choice in chunk.get("choices") or []:
+                    if not isinstance(choice, dict):
                         continue
-                    payload = line[len("data:") :].strip()
-                    if payload == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(payload)
-                    except json.JSONDecodeError as exc:
-                        raise ProviderResponseError("Malformed stream chunk.") from exc
-                    if not isinstance(chunk, dict):
-                        raise ProviderResponseError("Unexpected stream chunk shape.")
-                    for choice in chunk.get("choices") or []:
-                        if not isinstance(choice, dict):
+                    if choice.get("finish_reason"):
+                        finish_reason = choice["finish_reason"]
+                    delta = choice.get("delta") or {}
+                    if not isinstance(delta, dict):
+                        continue
+                    token = delta.get("content")
+                    if isinstance(token, str) and token:
+                        content_parts.append(token)
+                        yield ChatStreamEvent(token=token)
+                    for call in delta.get("tool_calls") or []:
+                        if not isinstance(call, dict):
                             continue
-                        if choice.get("finish_reason"):
-                            finish_reason = choice["finish_reason"]
-                        delta = choice.get("delta") or {}
-                        if not isinstance(delta, dict):
-                            continue
-                        token = delta.get("content")
-                        if isinstance(token, str) and token:
-                            content_parts.append(token)
-                            yield ChatStreamEvent(token=token)
-                        for call in delta.get("tool_calls") or []:
-                            if not isinstance(call, dict):
-                                continue
-                            index = int(call.get("index") or 0)
-                            slot = tool_calls.setdefault(index, {"id": "", "name": "", "args": ""})
-                            fragment = call.get("function") or {}
-                            if call.get("id"):
-                                slot["id"] = str(call["id"])
-                            if fragment.get("name"):
-                                slot["name"] = str(fragment["name"])
-                            if fragment.get("arguments"):
-                                slot["args"] += str(fragment["arguments"])
+                        index = int(call.get("index") or 0)
+                        slot = tool_calls.setdefault(index, {"id": "", "name": "", "args": ""})
+                        fragment = call.get("function") or {}
+                        if call.get("id"):
+                            slot["id"] = str(call["id"])
+                        if fragment.get("name"):
+                            slot["name"] = str(fragment["name"])
+                        if fragment.get("arguments"):
+                            slot["args"] += str(fragment["arguments"])
         finally:
             self._close()
         requests = [
@@ -256,7 +262,12 @@ class MistralClient:
             if owned:
                 client.close()
             raise
-        return MistralChatStream(response, self._settings.mistral_chat_model, close_client=owned)
+        return MistralChatStream(
+            response,
+            self._settings.mistral_chat_model,
+            client=client,
+            close_client=owned,
+        )
 
     def _post_stream(self, url: str, payload: dict[str, Any], client: httpx.Client) -> httpx.Response:
         attempts = self._settings.mistral_max_retries + 1

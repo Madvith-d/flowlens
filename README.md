@@ -48,6 +48,7 @@ cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env  # fill in values
+alembic upgrade head  # apply schema migrations to the configured database
 uvicorn app.main:app --reload
 ```
 

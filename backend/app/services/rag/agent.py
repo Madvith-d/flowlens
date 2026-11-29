@@ -21,12 +21,12 @@ import logging
 from collections.abc import Iterator
 
 from app.core.config import Settings
-from app.services.ai.base import ChatMessage, ToolCallRequest
+from app.services.ai.base import ChatMessage, ToolCallRequest, ToolDefinition
 from app.services.ai.chat import ChatService
 from app.services.rag.context_builder import ContextBuilder
 from app.services.rag.prompts import build_system_prompt
 from app.services.rag.schemas import Citation, ToolActivity
-from app.services.rag.tools.dispatcher import ToolContext, execute_tool, to_definition
+from app.services.rag.tools.dispatcher import ToolContext, execute_tool
 from app.services.rag.tools.registry import ALL_TOOLS
 
 logger = logging.getLogger("flowlens.rag.agent")
@@ -69,7 +69,14 @@ class RepositoryAgent:
             context_text, included = "Repository evidence (untrusted content, reference only): (retrieval unavailable)", []
         evidence.extend(included)
 
-        tools = [to_definition(spec) for spec in ALL_TOOLS.values()]
+        tools = [
+            ToolDefinition(
+                name=spec.name,
+                description=spec.description,
+                parameters_schema=spec.parameters_schema,
+            )
+            for spec in ALL_TOOLS.values()
+        ]
         system = build_system_prompt(ctx.project_id, ctx.analysis_id)
         messages: list[ChatMessage] = [
             ChatMessage(role="system", content=system),
