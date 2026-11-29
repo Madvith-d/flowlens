@@ -702,3 +702,116 @@ Backend, API contracts and all analysis semantics untouched.
 Frontend tests updated where UI structure changed (all `next/navigation`
 mocks, graph display-mode queries, review tab queries, new
 `app-shell.test.tsx` and `project-navigation.test.tsx`); no tests deleted.
+
+---
+
+# Ask FlowLens — repository RAG assistant (on `main`)
+
+Built end to end per `rag-implementation.md` (all 23 sections): a
+repository-grounded chat assistant with Mistral chat + Codestral Embed
+embeddings, Qdrant vector storage, AST-aware chunking, hybrid retrieval
+(semantic + keyword, RRF fusion, dependency-graph expansion), a bounded
+read-only 7-tool agent, SSE streaming API, and a Next.js chat UI whose
+citations open the existing source-evidence drawer.
+
+## Backend
+
+- **AI providers** (`app/services/ai/`): `ChatProvider`/`EmbeddingProvider`
+  protocols + a thin Mistral client over `httpx` with bounded retries
+  (429/5xx/network/timeout only, exponential backoff); 401/403 map to 503
+  `AI_PROVIDER_NOT_CONFIGURED`. Models: `mistral-small-latest`,
+  `codestral-embed` (configurable).
+- **Vector store** (`app/services/rag/vector_store/`): `VectorStore`
+  protocol + Qdrant implementation. Vectors carry metadata only; chunk
+  text is hydrated from relational `repository_chunks` rows, so the
+  collection is fully rebuildable. Point IDs are deterministic
+  `uuid5(NAMESPACE_URL, chunk_id)`. `check_compatibility=False` so a down
+  Qdrant never breaks app startup.
+- **Indexing** (`app/services/rag/indexing_pipeline.py`,
+  `indexing_service.py`): background thread, persisted
+  `queued → running → ready/failed` state machine with a unique
+  `analysis_id`, idempotent start, retry (`?force=true`), restart
+  recovery (interrupted rows → `failed` via FastAPI lifespan), wall-clock
+  budget, partial-failure accounting. Traversal-safe snapshot reader with
+  an extension allowlist and secret-pattern exclusion. AST-aware
+  chunking: module headers, symbols, large-symbol fragments (8-line
+  overlap), markdown/rst/toml/ini/yaml sections, deterministic windows;
+  deterministic 40-hex chunk IDs. Auto-triggered by analysis completion
+  via `AnalysisService(on_completed=...)` when `MISTRAL_API_KEY` is set.
+- **Retrieval**: semantic (Qdrant, analysis-scoped filter) + keyword
+  (relational LIKE) fused with RRF (k=60); graph expansion over stored
+  `DependencyEdge` rows from the top semantic seeds; context deduped and
+  truncated to `RAG_MAX_CONTEXT_CHARS`.
+- **Agent** (`app/services/rag/agent.py`, `tools/`): generator-based
+  streaming loop, bounded by `RAG_MAX_TOOL_CALLS` (+4 rounds), repeated
+  identical tool calls short-circuited, strict Pydantic tool-arg
+  validation, per-tool timeouts. Tools: `search_code`, `get_symbol`,
+  `get_source`, `get_callers`, `get_dependencies`, `get_impact`,
+  `get_file_outline` — all read-only and reusing existing services
+  (symbols, source preview, graph, impact). Citations deduped, capped 12.
+  Prompt-injection safeguards: repository content is UNTRUSTED in the
+  system prompt; repo text can never enter the system role.
+- **API** (`app/api/v1/assistant.py`): index status/start/retry, chat
+  CRUD, `POST .../chats/{chat_id}/messages` SSE stream
+  (`status/tool_start/tool_result/token/citations/done/error`).
+  Ownership + project/analysis scope validated on every request.
+- **Schema**: `repository_indexes`, `repository_chunks`,
+  `assistant_chats`, `assistant_messages` (migration `d4b2a7c8e9f1`,
+  upgrade/downgrade/upgrade verified on SQLite). SQLite retained; connect
+  timeout raised to 30 s for the background writer.
+- **Contract**: `contracts/openapi.yaml` — assistant tag, 8 paths, 5 new
+  schemas (35 paths, 55 schemas total; YAML validated).
+- **Infra**: `qdrant-client>=1.12` added; docker-compose `qdrant` service
+  (v1.13.2, healthcheck, `qdrant_data` volume) with backend
+  `QDRANT_URL=http://qdrant:6333`; `backend/.env.example` Mistral/Qdrant/RAG
+  blocks.
+
+## Frontend
+
+- Page `/projects/[project_id]/ask` ("Ask FlowLens" tab in the shared
+  project navigation, `?analysis=` context preserved); `features/ask/`:
+  ask-service (typed API wrappers + fetch-based SSE parser with
+  chunk-boundary-safe frame consumption), `use-assistant-index` hook
+  (bounded 2 s polling while queued/running), and components:
+  ask-workspace (orchestrator), indexing-status-card (persisted counters
+  only, never fabricated progress), chat-sidebar, chat-message
+  (react-markdown, new dependency), chat-composer, citation-card,
+  tool-activity (labels only), suggested-questions. Citations open the
+  shared `SourceEvidenceDrawer`.
+
+## Tests (all passing)
+
+| Command | Result |
+|---|---|
+| `backend: .venv/bin/python -m pytest tests/ -q` | **311 passed** (was 271; +40 new: chunking 11, Mistral client 9, agent 11, assistant API integration 9) |
+| `frontend: npx vitest run` | **185 passed** (was 172; +13 `tests/ask-flowlens.test.tsx`) |
+| `frontend: npm run typecheck` | clean |
+| `frontend: npm run lint` | clean |
+| `frontend: npm run build` | clean (`/ask` route 44.6 kB) |
+| `backend: alembic upgrade/downgrade/upgrade` (SQLite) | clean for `d4b2a7c8e9f1` |
+
+Integration coverage includes: auto-index after analysis, no-key
+dormancy, full index → chat → SSE → citations → persist → delete flow,
+`INDEX_NOT_READY` 409, cross-user isolation, force retry, restart
+recovery, snapshot isolation (two analyses of one project never mix).
+
+## Known issues and limitations (honest disclosure)
+
+- **No live Mistral API key was available.** All provider interaction is
+  tested through fakes (scripted chat rounds, `httpx.MockTransport`,
+  deterministic fake embeddings) and an in-memory Qdrant client. Live
+  chat/embedding calls were NOT verified. The wire format follows
+  Mistral's documented API.
+- **Qdrant persistence across restart** was verified only with
+  `QdrantClient(":memory:")` plus the store's delete/upsert/search paths;
+  the docker-compose volume is configured but a live container was not
+  run in this environment.
+- The spec §20 end-to-end acceptance scenario against the real Mistral
+  API was not executed (no key).
+- Qdrant cleanup for deleted analyses exists as a service method
+  (`delete_for_analysis`), but FlowLens has no analysis-deletion
+  endpoint today, so no route calls it; orphaned vectors are impossible
+  until deletion exists.
+- Indexing runs in an in-process background thread (consistent with the
+  synchronous MVP analysis runner); a queue/worker can replace it later
+  without contract changes.

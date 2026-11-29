@@ -28,6 +28,8 @@ tags:
   - name: diff
   - name: coverage
   - name: reports
+  - name: assistant
+    description: Ask FlowLens — repository-aware assistant (index, chats, answers)
 
 paths:
   # ------------------------------------------------------------------ health
@@ -889,6 +891,217 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/projects/{project_id}/analyses/{analysis_id}/assistant/index:
+    get:
+      tags: [assistant]
+      summary: Repository index status for one analysis
+      operationId: getAssistantIndexStatus
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+      responses:
+        "200":
+          description: Index status (absent record reports `not_indexed`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryIndex"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [assistant]
+      summary: Start indexing for a completed analysis (idempotent)
+      operationId: startAssistantIndexing
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+      responses:
+        "202":
+          description: Indexing started (or already running/ready)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryIndex"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{project_id}/analyses/{analysis_id}/assistant/index/retry:
+    post:
+      tags: [assistant]
+      summary: Retry failed/interrupted indexing, or force a full re-index
+      operationId: retryAssistantIndexing
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+        - in: query
+          name: force
+          schema:
+            type: boolean
+            default: false
+          description: Force a full re-index even when the index is ready.
+      responses:
+        "202":
+          description: Retry scheduled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepositoryIndex"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{project_id}/analyses/{analysis_id}/assistant/chats:
+    get:
+      tags: [assistant]
+      summary: List the authenticated user's conversations for an analysis
+      operationId: listAssistantChats
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: Paginated conversations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AssistantChat"
+                  pagination:
+                    $ref: "#/components/schemas/Pagination"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [assistant]
+      summary: Create a conversation for an indexed analysis
+      operationId: createAssistantChat
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  maxLength: 255
+      responses:
+        "201":
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantChat"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/projects/{project_id}/analyses/{analysis_id}/assistant/chats/{chat_id}:
+    get:
+      tags: [assistant]
+      summary: Get one conversation with its messages
+      operationId: getAssistantChat
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+        - $ref: "#/components/parameters/PathChatId"
+      responses:
+        "200":
+          description: Conversation with messages
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  chat:
+                    $ref: "#/components/schemas/AssistantChat"
+                  messages:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AssistantMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [assistant]
+      summary: Delete one conversation (owner only)
+      operationId: deleteAssistantChat
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+        - $ref: "#/components/parameters/PathChatId"
+      responses:
+        "204":
+          description: Conversation deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/projects/{project_id}/analyses/{analysis_id}/assistant/chats/{chat_id}/messages:
+    post:
+      tags: [assistant]
+      summary: Send a message and stream the assistant answer (SSE)
+      operationId: sendAssistantMessage
+      description: >-
+        Streams Server-Sent Events. Event types: `status` (progress),
+        `tool_start` / `tool_result` (tool activity, no raw payloads),
+        `token` (streamed answer text), `citations` (grounded source
+        references), `done` (final answer), `error` (safe failure). The
+        answer requires a `ready` repository index.
+      parameters:
+        - $ref: "#/components/parameters/PathProjectId"
+        - $ref: "#/components/parameters/PathAnalysisId"
+        - $ref: "#/components/parameters/PathChatId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  minLength: 1
+                  maxLength: 8000
+      responses:
+        "200":
+          description: SSE stream of the assistant answer
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
 components:
   parameters:
     Page:
@@ -934,6 +1147,12 @@ components:
     PathReportId:
       in: path
       name: report_id
+      required: true
+      schema:
+        $ref: "#/components/schemas/ObjectId"
+    PathChatId:
+      in: path
+      name: chat_id
       required: true
       schema:
         $ref: "#/components/schemas/ObjectId"
@@ -1937,3 +2156,121 @@ components:
                 type: integer
               content:
                 type: string
+
+    # ---------------------------------------------------- Ask FlowLens
+    RepositoryIndex:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [not_indexed, queued, running, ready, failed, retry]
+        project_id:
+          $ref: "#/components/schemas/ObjectId"
+        snapshot_id:
+          $ref: "#/components/schemas/ObjectId"
+        analysis_id:
+          $ref: "#/components/schemas/ObjectId"
+        embedding_model:
+          type: string
+        embedding_dimension:
+          type: integer
+        total_files:
+          type: integer
+        processed_files:
+          type: integer
+        total_chunks:
+          type: integer
+        embedded_chunks:
+          type: integer
+        failed_chunks:
+          type: integer
+        error_message:
+          type: string
+          nullable: true
+        started_at:
+          $ref: "#/components/schemas/Timestamp"
+        finished_at:
+          $ref: "#/components/schemas/Timestamp"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+
+    Citation:
+      type: object
+      required: [file_path, start_line, end_line]
+      properties:
+        file_path:
+          type: string
+        start_line:
+          type: integer
+        end_line:
+          type: integer
+        symbol_id:
+          type: string
+          nullable: true
+        symbol_name:
+          type: string
+          nullable: true
+        analysis_id:
+          $ref: "#/components/schemas/ObjectId"
+        evidence_type:
+          type: string
+
+    ToolActivity:
+      type: object
+      required: [tool, status]
+      properties:
+        tool:
+          type: string
+        status:
+          type: string
+          enum: [ok, error]
+        summary:
+          type: string
+        duration_ms:
+          type: integer
+
+    AssistantChat:
+      type: object
+      required: [id, project_id, analysis_id, title]
+      properties:
+        id:
+          $ref: "#/components/schemas/ObjectId"
+        user_id:
+          $ref: "#/components/schemas/ObjectId"
+        project_id:
+          $ref: "#/components/schemas/ObjectId"
+        analysis_id:
+          $ref: "#/components/schemas/ObjectId"
+        title:
+          type: string
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+
+    AssistantMessage:
+      type: object
+      required: [id, chat_id, role, content]
+      properties:
+        id:
+          $ref: "#/components/schemas/ObjectId"
+        chat_id:
+          $ref: "#/components/schemas/ObjectId"
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Citation"
+        tool_metadata:
+          type: array
+          items:
+            $ref: "#/components/schemas/ToolActivity"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"

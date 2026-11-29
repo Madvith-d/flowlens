@@ -12,13 +12,14 @@ import { formatShortHash } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/api";
 
-type ProjectTab = "overview" | "workspace" | "graph" | "review" | "settings";
+type ProjectTab = "overview" | "workspace" | "graph" | "review" | "ask" | "settings";
 
 const TABS: ReadonlyArray<{ key: Exclude<ProjectTab, "settings">; label: string; segment: string }> = [
   { key: "overview", label: "Overview", segment: "overview" },
   { key: "workspace", label: "Workspace", segment: "workspace" },
   { key: "graph", label: "Dependency graph", segment: "graph" },
   { key: "review", label: "Change review", segment: "review" },
+  { key: "ask", label: "Ask FlowLens", segment: "ask" },
 ];
 
 /**

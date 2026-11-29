@@ -30,6 +30,13 @@ export type ErrorCode =
   | "DIFF_INVALID"
   | "COVERAGE_INVALID"
   | "SOURCE_FILE_NOT_FOUND"
+  | "INDEX_NOT_FOUND"
+  | "INDEX_NOT_READY"
+  | "INDEX_ALREADY_RUNNING"
+  | "AI_PROVIDER_NOT_CONFIGURED"
+  | "AI_PROVIDER_UNAVAILABLE"
+  | "VECTOR_STORE_UNAVAILABLE"
+  | "CHAT_NOT_FOUND"
   | "NOT_FOUND"
   | "FORBIDDEN"
   | "CONFLICT"
@@ -617,3 +624,88 @@ export interface SourcePreview {
   /** At most 200 lines per response. */
   lines: SourceLine[];
 }
+
+// ------------------------------------------------------------- Ask FlowLens
+
+/** `RepositoryIndex.status` — indexing lifecycle for one analysis. */
+export type RepositoryIndexStatus =
+  | "not_indexed"
+  | "queued"
+  | "running"
+  | "ready"
+  | "failed"
+  | "retry";
+
+/**
+ * `RepositoryIndex` schema — indexing state, counters, and progress for one
+ * analysis (`GET/POST /projects/{project_id}/analyses/{analysis_id}/assistant/index`).
+ */
+export interface RepositoryIndex {
+  status: RepositoryIndexStatus;
+  project_id?: ObjectId;
+  snapshot_id?: ObjectId;
+  analysis_id?: ObjectId;
+  embedding_model?: string;
+  embedding_dimension?: number;
+  total_files?: number;
+  processed_files?: number;
+  total_chunks?: number;
+  embedded_chunks?: number;
+  failed_chunks?: number;
+  error_message?: string | null;
+  started_at?: Timestamp | null;
+  finished_at?: Timestamp | null;
+  created_at?: Timestamp | null;
+  updated_at?: Timestamp | null;
+}
+
+/** `Citation` schema — one grounded source reference attached to an answer. */
+export interface Citation {
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  symbol_id?: string | null;
+  symbol_name?: string | null;
+  analysis_id?: ObjectId | null;
+  evidence_type?: string;
+}
+
+/** `ToolActivity` schema — safe per-tool execution record (no raw payloads). */
+export interface ToolActivity {
+  tool: string;
+  status: "ok" | "error";
+  summary?: string;
+  duration_ms?: number;
+}
+
+/** `AssistantChat` schema — one conversation scoped to user + project + analysis. */
+export interface AssistantChat {
+  id: ObjectId;
+  user_id?: ObjectId;
+  project_id: ObjectId;
+  analysis_id: ObjectId;
+  title: string;
+  created_at?: Timestamp;
+  updated_at?: Timestamp;
+}
+
+/** `AssistantMessage` schema — one user/assistant message with citations. */
+export interface AssistantMessage {
+  id: ObjectId;
+  chat_id: ObjectId;
+  role: "user" | "assistant";
+  content: string;
+  citations: Citation[];
+  tool_metadata: ToolActivity[];
+  created_at?: Timestamp;
+}
+
+/** SSE event payload union streamed by the send-message endpoint. */
+export type AssistantStreamEvent =
+  | { event: "status"; data: { message: string } }
+  | { event: "tool_start"; data: { tool: string; label: string } }
+  | { event: "tool_result"; data: { tool: string; status: string; ok: boolean } }
+  | { event: "token"; data: { text: string } }
+  | { event: "citations"; data: { citations: Citation[] } }
+  | { event: "done"; data: { answer: string; tool_metadata: ToolActivity[] } }
+  | { event: "error"; data: { message: string } };

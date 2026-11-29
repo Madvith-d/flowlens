@@ -15,6 +15,7 @@ or installed.
 import json
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from app.core.config import Settings
@@ -81,6 +82,7 @@ class AnalysisService:
         edge_repo: DependencyEdgeRepository,
         diagnostic_repo: DiagnosticRepository,
         storage: SnapshotStorage,
+        on_completed: Callable[[AnalysisRun, str, str], None] | None = None,
     ) -> None:
         self._settings = settings
         self._projects = project_repo
@@ -92,6 +94,9 @@ class AnalysisService:
         self._edges = edge_repo
         self._diagnostics = diagnostic_repo
         self._storage = storage
+        # Optional post-completion hook (Ask FlowLens indexing); must never
+        # affect the analysis result itself.
+        self._on_completed = on_completed
 
     # ------------------------------------------------------------- ownership
     def _owned_snapshot(self, user: User, snapshot_id: str) -> tuple[SourceSnapshot, str]:
@@ -316,6 +321,16 @@ class AnalysisService:
             or ambiguous
         )
         state = "completed_with_warnings" if warnings else "completed"
+        finished = self._analyses.finish(
+            run,
+            state=state,
+            python_file_count=len(source_files),
+            symbol_count=len(symbols),
+            edge_count=len(resolution.edges),
+            resolved_reference_count=resolution.resolved_count,
+            unresolved_reference_count=unresolved,
+            ambiguous_reference_count=ambiguous,
+        )
         logger.info(
             "analysis finished",
             extra={
@@ -331,16 +346,15 @@ class AnalysisService:
                 }
             },
         )
-        return self._analyses.finish(
-            run,
-            state=state,
-            python_file_count=len(source_files),
-            symbol_count=len(symbols),
-            edge_count=len(resolution.edges),
-            resolved_reference_count=resolution.resolved_count,
-            unresolved_reference_count=unresolved,
-            ambiguous_reference_count=ambiguous,
-        )
+        if self._on_completed is not None:
+            try:
+                self._on_completed(finished, snapshot.project_id, snapshot.id)
+            except Exception:
+                logger.exception(
+                    "post-completion hook failed",
+                    extra={"context": {"analysis_id": run.id}},
+                )
+        return finished
 
     # ------------------------------------------------------------- resolution
     def _resolve_dependencies(

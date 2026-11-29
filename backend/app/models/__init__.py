@@ -12,9 +12,17 @@ from app.models.auth import OAuthState, UserSession
 from app.models.coverage import CoverageFile, SymbolCoverage
 from app.models.github import GitHubCredential, GitHubInstallation
 from app.models.projects import AnalysisRun, Project, Report, SourceSnapshot
+from app.models.rag import (
+    AssistantChat,
+    AssistantMessage,
+    RepositoryChunk,
+    RepositoryIndex,
+)
 from app.models.user import User, new_object_id
 
 __all__ = [
+    "AssistantChat",
+    "AssistantMessage",
     "Base",
     "AnalysisDiagnostic",
     "AnalysisRun",
@@ -25,6 +33,8 @@ __all__ = [
     "OAuthState",
     "Project",
     "Report",
+    "RepositoryChunk",
+    "RepositoryIndex",
     "SourceFile",
     "SourceSnapshot",
     "Symbol",

@@ -33,6 +33,17 @@ from app.services.auth.service import AUTH_REQUIRED, AuthService
 from app.services.github.service import GitHubInstallationService
 from app.services.ingestion.storage import ReportStorage, SnapshotStorage
 from app.services.projects.service import ProjectService
+from app.services.rag.agent import RepositoryAgent
+from app.services.rag.chat_service import AssistantChatService
+from app.services.rag.context_builder import ContextBuilder
+from app.services.rag.graph_retrieval import GraphRetrieval
+from app.services.rag.retrieval import RetrievalEngine
+from app.services.rag.tools.dispatcher import ToolContext
+from app.repositories.rag import (
+    AssistantChatRepository,
+    AssistantMessageRepository,
+    RepositoryIndexRepository,
+)
 
 
 def get_settings(request: Request):
@@ -145,6 +156,7 @@ class ProjectsBundle:
             edge_repo=DependencyEdgeRepository(db),
             diagnostic_repo=DiagnosticRepository(db),
             storage=SnapshotStorage(self.settings),
+            on_completed=getattr(request.app.state, "rag_completion_hook", None),
         )
 
 
@@ -175,6 +187,7 @@ class AnalysisBundle:
             edge_repo=DependencyEdgeRepository(db),
             diagnostic_repo=DiagnosticRepository(db),
             storage=SnapshotStorage(self.settings),
+            on_completed=getattr(request.app.state, "rag_completion_hook", None),
         )
 
 
@@ -400,3 +413,96 @@ def get_report_bundle(
     db: Session = Depends(get_db),
 ) -> ReportBundle:
     return ReportBundle(request, db, user)
+
+
+class AssistantBundle:
+    """Request-scoped wiring for Ask FlowLens endpoints.
+
+    App-level singletons (indexing service, chat provider, embeddings,
+    vector store) come from ``app.state`` so background indexing and the
+    provider clients are shared per process; everything session-bound is
+    built here per request.
+    """
+
+    def __init__(self, request: Request, db: Session, user: User):
+        self.request = request
+        self.db = db
+        self.settings = request.app.state.settings
+        self.user = user
+        state = request.app.state
+        self.indexing = state.rag_indexing
+        self.chat_provider = state.rag_chat
+        self.embeddings = state.rag_embeddings
+        self.vector_store = state.rag_vector_store
+
+        project_repo = ProjectRepository(db)
+        snapshot_repo = SnapshotRepository(db)
+        analysis_repo = AnalysisRepository(db)
+        symbol_repo = SymbolRepository(db)
+        edge_repo = DependencyEdgeRepository(db)
+        storage = SnapshotStorage(self.settings)
+
+        self.project_repo = project_repo
+        self.snapshot_repo = snapshot_repo
+        self.analysis_repo = analysis_repo
+
+        def tool_context_factory(owner, chat):
+            """Session-bound, server-scoped tool context; never model input."""
+            retrieval = RetrievalEngine(self.settings, db, self.embeddings, self.vector_store)
+            graph = GraphRetrieval(self.settings, db)
+            source = SourcePreviewService(
+                settings=self.settings,
+                project_repo=project_repo,
+                snapshot_repo=snapshot_repo,
+                analysis_repo=analysis_repo,
+                source_file_repo=SourceFileRepository(db),
+                storage=storage,
+            )
+            impact = ImpactService(
+                settings=self.settings,
+                project_repo=project_repo,
+                snapshot_repo=snapshot_repo,
+                analysis_repo=analysis_repo,
+                symbol_repo=symbol_repo,
+                edge_repo=edge_repo,
+                symbol_coverage_repo=SymbolCoverageRepository(db),
+            )
+            return ToolContext(
+                settings=self.settings,
+                user=owner,
+                project_id=chat.project_id,
+                snapshot_id=self._snapshot_id_for(chat.analysis_id),
+                analysis_id=chat.analysis_id,
+                retrieval=retrieval,
+                graph=graph,
+                symbols=symbol_repo,
+                edges=edge_repo,
+                source=source,
+                impact=impact,
+            )
+
+        agent = RepositoryAgent(self.settings, self.chat_provider, ContextBuilder(self.settings))
+        self.service = AssistantChatService(
+            settings=self.settings,
+            session=db,
+            chat_repo=AssistantChatRepository(db),
+            message_repo=AssistantMessageRepository(db),
+            index_repo=RepositoryIndexRepository(db),
+            project_repo=project_repo,
+            snapshot_repo=snapshot_repo,
+            agent=agent,
+            chat_provider=self.chat_provider,
+            tool_context_factory=tool_context_factory,
+        )
+
+    def _snapshot_id_for(self, analysis_id: str):
+        run = self.analysis_repo.get(analysis_id)
+        return run.snapshot_id if run is not None else ""
+
+
+def get_assistant_bundle(
+    user: User = Depends(get_current_user),
+    request: Request = None,
+    db: Session = Depends(get_db),
+) -> AssistantBundle:
+    return AssistantBundle(request, db, user)

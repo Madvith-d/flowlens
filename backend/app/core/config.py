@@ -97,6 +97,39 @@ class Settings(BaseSettings):
     flowlens_version: str = "0.1.0"
     graph_schema_version: str = "1"
 
+    # --- Mistral AI provider (Ask FlowLens) ---
+    # Server-only secret; never returned by any endpoint or logged.
+    mistral_api_key: str = ""
+    mistral_base_url: str = "https://api.mistral.ai/v1"
+    mistral_chat_model: str = "mistral-small-latest"
+    mistral_embedding_model: str = "codestral-embed"
+    # Provider request handling: bounded timeout and bounded retries with
+    # exponential backoff for transient (5xx / 429 / network) failures only.
+    mistral_timeout_seconds: float = 60.0
+    mistral_max_retries: int = 2
+
+    # --- Qdrant vector store (Ask FlowLens) ---
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_api_key: str = ""
+    qdrant_collection: str = "flowlens_code_chunks"
+
+    # --- RAG / assistant bounds ---
+    # Retrieval and prompt budgets.
+    rag_max_retrieval_results: int = 10
+    rag_max_context_chars: int = 30_000
+    rag_max_tool_calls: int = 6
+    rag_max_conversation_messages: int = 12
+    # Indexing pipeline bounds (files, chunks, batches, wall clock).
+    rag_max_index_files: int = 5_000
+    rag_chunk_max_chars: int = 4_000
+    rag_symbol_max_chars: int = 6_000
+    rag_embedding_batch_size: int = 32
+    rag_index_max_wall_seconds: float = 600.0
+    # Per-tool execution timeout (seconds) for the assistant agent.
+    rag_tool_timeout_seconds: float = 10.0
+    # Maximum lines a single tool may read from a snapshot file.
+    rag_source_max_lines: int = 200
+
     @field_validator("github_app_private_key", mode="before")
     @classmethod
     def _normalize_private_key(cls, value: object) -> object:

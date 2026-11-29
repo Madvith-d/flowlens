@@ -255,3 +255,118 @@ a lightweight highlighter — no code-editor dependency).
   opportunistically (24 h grace window) when new ones are created; both tables
   carry an index on `expires_at` (migration `f7a3b9c1d204`).
 
+
+## Ask FlowLens — repository RAG assistant (implemented on `main`)
+
+Ask FlowLens answers natural-language questions about an analyzed repository,
+grounded in the indexed snapshot, with clickable citations that open the
+existing source-evidence drawer.
+
+### Components
+
+- **AI providers** (`app/services/ai/`): a thin Mistral client over `httpx`
+  behind `ChatProvider`/`EmbeddingProvider` protocols. Chat model
+  `MISTRAL_CHAT_MODEL` (default `mistral-small-latest`), embeddings
+  `MISTRAL_EMBEDDING_MODEL` (default `codestral-embed`). Bounded retries
+  (exponential backoff) apply to 429/5xx/network/timeout only; auth errors
+  surface as 503 `AI_PROVIDER_NOT_CONFIGURED`. The API key is a server-only
+  secret and is never sent to the frontend.
+- **Vector store** (`app/services/rag/vector_store/`): Qdrant behind a
+  `VectorStore` protocol. One collection (`QDRANT_COLLECTION`, default
+  `flowlens_code_chunks`) holds point vectors keyed by deterministic chunk
+  IDs (`uuid5(NAMESPACE_URL, chunk_id)`; Qdrant requires UUID point IDs).
+  Chunk *text* is never stored in Qdrant — vectors carry metadata only and
+  are hydrated from the relational `repository_chunks` rows at retrieval
+  time, so the vector store can be wiped and rebuilt from the database at
+  any time.
+- **Indexing** (`app/services/rag/indexing_pipeline.py`,
+  `indexing_service.py`): runs in a background thread after an analysis
+  completes (hooked via `AnalysisService(on_completed=...)` when
+  `MISTRAL_API_KEY` is configured). It reads the immutable snapshot through
+  a traversal-safe reader (extension allowlist, secret-pattern exclusion,
+  path-escape rejection), chunks Python files AST-aware (module headers,
+  symbols, large-symbol fragments with overlap; markdown/rst/toml/ini/yaml
+  sectioned; deterministic windows otherwise), embeds in batches, and
+  records a persisted state machine: `queued → running → ready/failed`
+  (`repository_indexes` row per analysis, unique constraint, restart
+  recovery marks interrupted rows failed). Indexing is idempotent and
+  retryable (`POST .../assistant/index/retry`, `?force=true` re-indexes a
+  ready index).
+- **Retrieval** (`app/services/rag/retrieval.py`, `reranking.py`,
+  `graph_retrieval.py`, `context_builder.py`): hybrid — Qdrant semantic
+  search plus relational keyword search, fused with Reciprocal Rank Fusion
+  (k=60). Graph-aware expansion follows existing `DependencyEdge` rows from
+  the top semantic symbol seeds. All retrieval is scoped to one analysis
+  (Qdrant payload filter on `analysis_id`), and contexts are deduplicated
+  and truncated to `RAG_MAX_CONTEXT_CHARS`.
+- **Agent** (`app/services/rag/agent.py` + `tools/`): a read-only tool-calling
+  loop bounded by `RAG_MAX_TOOL_CALLS` plus a round budget. Seven tools —
+  `search_code`, `get_symbol`, `get_source`, `get_callers`,
+  `get_dependencies`, `get_impact`, `get_file_outline` — reuse the existing
+  symbol, source-preview, graph, and impact services with strict Pydantic
+  argument validation and per-tool timeouts. Repeated identical calls are
+  short-circuited. Answers stream as SSE with citations deduplicated and
+  capped at 12.
+- **API** (`app/api/v1/assistant.py`): index status/start/retry, chat CRUD,
+  and `POST .../chats/{chat_id}/messages` streaming
+  `status/tool_start/tool_result/token/citations/done/error` SSE events.
+  Ownership and project/analysis scope re-validated on every request.
+- **Frontend** (`frontend/src/features/ask/`, page
+  `/projects/[project_id]/ask`): conversation sidebar, streaming chat with
+  Markdown answers, tool-activity indicators (labels only, never raw tool
+  JSON), suggested questions, an indexing status card with real persisted
+  counters, and citations that open the shared `SourceEvidenceDrawer`.
+
+### Operating notes
+
+1. **Why Qdrant:** the assistant needs nearest-neighbor search over
+   embedding vectors; SQLite (FlowLens's relational store) has no vector
+   index. Qdrant runs as a separate stateless-API service with its own
+   volume.
+2. **Qdrant vs the relational database:** SQLite remains the source of
+   truth — chunks, indexes, chats, and messages live in the relational
+   schema (migration `d4b2a7c8e9f1`). Qdrant holds only derived,
+   rebuildable vectors; losing it never loses data.
+3. **Mistral API key:** set `MISTRAL_API_KEY` in `backend/.env`. Without it
+   the feature stays dormant: completed analyses are not auto-indexed and
+   chat requests return 503 `AI_PROVIDER_NOT_CONFIGURED` (the UI explains
+   this instead of failing silently).
+4. **Model configuration:** `MISTRAL_CHAT_MODEL` and
+   `MISTRAL_EMBEDDING_MODEL` are settings; see `backend/.env.example`.
+5. **Starting Qdrant locally:** `docker compose up qdrant` (image pinned to
+   `qdrant/qdrant:v1.13.2`, port 6333, named volume `qdrant_data`), or any
+   Qdrant instance via `QDRANT_URL`/`QDRANT_API_KEY`. The backend connects
+   with `check_compatibility=False`, so an unreachable Qdrant only fails
+   assistant requests (`VECTOR_STORE_UNAVAILABLE`), never the rest of the
+   app.
+6. **How indexing works:** after an analysis completes, a background thread
+   reads the snapshot, chunks it, embeds batches, upserts vectors, and
+   persists counters (`total_files`, `processed_files`, `total_chunks`,
+   `embedded_chunks`, `failed_chunks`). Partial embedding failures yield a
+   `ready` index with the failed-chunk count recorded; total failure yields
+   `failed` with a retryable message.
+7. **Reindexing:** "Re-index" in the UI (or
+   `POST .../assistant/index/retry?force=true`) discards the existing
+   chunks/vectors and re-runs the pipeline.
+8. **Conversations:** `assistant_chats`/`assistant_messages` rows per
+   user + project + analysis; listing, loading, and deletion are
+   user-scoped, and history replays only within the same analysis.
+9. **Vector scoping:** every Qdrant point carries the `analysis_id`;
+   retrieval always filters on it, so answers can never mix snapshots —
+   even though all analyses share one collection.
+10. **Changed embedding model:** set
+    `MISTRAL_EMBEDDING_MODEL` and force a re-index of each analysis (old
+    vectors are replaced with the new model's). Switching models without
+    re-indexing mixes incompatible vector spaces within an analysis.
+11. **Reset/rebuild the vector index:** deleting the Qdrant collection
+    (or wiping the volume) is safe — the next re-index recreates it from
+    the relational chunk rows. Nothing else needs restoring.
+12. **Persistent Qdrant storage:** the docker-compose `qdrant_data` named
+    volume survives `docker compose down` (only `down -v` removes it).
+13. **Security and privacy:** repository content is read from the local
+    snapshot and sent only to the configured Mistral API
+    (`MISTRAL_BASE_URL`) for embedding/chat; prompts embed an UNTRUSTED
+    rule so repository text can't hijack the assistant; tools are
+    read-only, bounded, and traversal-safe; analyzed code is still never
+    executed; the API key, provider errors, and raw tool payloads never
+    reach the frontend.

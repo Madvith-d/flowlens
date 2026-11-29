@@ -5,6 +5,8 @@ client-visible JSON so responses stay aligned with contracts/openapi.yaml.
 No serializer ever includes GitHub tokens, server paths, or secrets.
 """
 
+import json
+
 from app.models.projects import Project, SourceSnapshot
 from app.services.github.app_client import InstallationInfo, RepositoryInfo
 
@@ -138,4 +140,65 @@ def report_view(report) -> dict:
         "format": report.format,
         "created_at": report.created_at.isoformat() if report.created_at else None,
         "filename": report.filename,
+    }
+
+
+# ---------------------------------------------------------------- Ask FlowLens
+
+
+def repository_index_view(record) -> dict:
+    """RepositoryIndex contract payload; absent record → not_indexed."""
+    if record is None:
+        return {"status": "not_indexed"}
+    return {
+        "status": record.status,
+        "project_id": record.project_id,
+        "snapshot_id": record.snapshot_id,
+        "analysis_id": record.analysis_id,
+        "embedding_model": record.embedding_model,
+        "embedding_dimension": record.embedding_dimension,
+        "total_files": record.total_files,
+        "processed_files": record.processed_files,
+        "total_chunks": record.total_chunks,
+        "embedded_chunks": record.embedded_chunks,
+        "failed_chunks": record.failed_chunks,
+        "error_message": record.error_message,
+        "started_at": record.started_at.isoformat() if record.started_at else None,
+        "finished_at": record.finished_at.isoformat() if record.finished_at else None,
+        "created_at": record.created_at.isoformat() if record.created_at else None,
+        "updated_at": record.updated_at.isoformat() if record.updated_at else None,
+    }
+
+
+def assistant_chat_view(chat) -> dict:
+    """AssistantChat contract payload."""
+    return {
+        "id": chat.id,
+        "user_id": chat.user_id,
+        "project_id": chat.project_id,
+        "analysis_id": chat.analysis_id,
+        "title": chat.title,
+        "created_at": chat.created_at.isoformat() if chat.created_at else None,
+        "updated_at": chat.updated_at.isoformat() if chat.updated_at else None,
+    }
+
+
+def assistant_message_view(message) -> dict:
+    """AssistantMessage contract payload (citations/tool metadata as JSON)."""
+    try:
+        citations = json.loads(message.citations or "[]")
+    except ValueError:
+        citations = []
+    try:
+        tool_metadata = json.loads(message.tool_metadata or "[]")
+    except ValueError:
+        tool_metadata = []
+    return {
+        "id": message.id,
+        "chat_id": message.chat_id,
+        "role": message.role,
+        "content": message.content,
+        "citations": citations,
+        "tool_metadata": tool_metadata,
+        "created_at": message.created_at.isoformat() if message.created_at else None,
     }

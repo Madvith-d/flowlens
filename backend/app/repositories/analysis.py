@@ -125,6 +125,24 @@ class SymbolRepository(BaseRepository):
             return None
         return symbol
 
+    def get_by_qualified_name(self, analysis_id: str, qualified_name: str) -> Symbol | None:
+        """Exact qualified-name lookup within one analysis."""
+        return self.session.scalars(
+            select(Symbol)
+            .where(Symbol.analysis_id == analysis_id, Symbol.qualified_name == qualified_name)
+            .limit(1)
+        ).first()
+
+    def list_for_file(self, analysis_id: str, file_path: str) -> list[Symbol]:
+        """All symbols of one file in source order (bounded per file)."""
+        return list(
+            self.session.scalars(
+                select(Symbol)
+                .where(Symbol.analysis_id == analysis_id, Symbol.file_path == file_path)
+                .order_by(Symbol.start_line.asc(), Symbol.start_column.asc())
+            ).all()
+        )
+
     def search(
         self,
         analysis_id: str,
