@@ -797,17 +797,25 @@ recovery, snapshot isolation (two analyses of one project never mix).
 
 ## Known issues and limitations (honest disclosure)
 
-- **No live Mistral API key was available.** All provider interaction is
-  tested through fakes (scripted chat rounds, `httpx.MockTransport`,
-  deterministic fake embeddings) and an in-memory Qdrant client. Live
-  chat/embedding calls were NOT verified. The wire format follows
-  Mistral's documented API.
-- **Qdrant persistence across restart** was verified only with
-  `QdrantClient(":memory:")` plus the store's delete/upsert/search paths;
-  the docker-compose volume is configured but a live container was not
-  run in this environment.
-- The spec §20 end-to-end acceptance scenario against the real Mistral
-  API was not executed (no key).
+- **Live verification update (post-commit):** with a real Mistral API key
+  configured, a live smoke test through the app's own provider/store
+  classes confirmed: a real `mistral-small-latest` chat completion,
+  real `codestral-embed` embeddings (1536 dimensions), and a full Qdrant
+  roundtrip (collection creation, upsert, analysis-scoped semantic search
+  with correct ordering, cleanup) against the local docker-compose Qdrant
+  (v1.13.2). The full §20 end-to-end scenario through the UI (index a
+  real analysis, ask a question, follow citations) was still exercised
+  only against fakes in the automated suites.
+- **Automated tests use fakes throughout** (scripted chat rounds,
+  `httpx.MockTransport`, deterministic fake embeddings, in-memory Qdrant
+  client) — the suite makes no live API calls and stays hermetic.
+- **Qdrant persistence across a container restart** has not been
+  exercised (the named volume is configured and the live smoke test ran
+  against the running container, but it was never restarted mid-test).
+- The spec §20 full acceptance scenario (index a real uploaded repository
+  through the API and hold a cited conversation against the live Mistral
+  API) has not yet been executed; the live smoke test covers the provider
+  and vector-store layers, not the complete UI journey.
 - Qdrant cleanup for deleted analyses exists as a service method
   (`delete_for_analysis`), but FlowLens has no analysis-deletion
   endpoint today, so no route calls it; orphaned vectors are impossible
