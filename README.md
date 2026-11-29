@@ -41,28 +41,55 @@ FlowLens never executes analyzed source code.
 - `docs/` — architecture and GitHub App setup documentation
 - `sample-project/` — representative Python fixture project for exercising the analysis workflow (ZIP it and upload it through the workspace)
 
-## Development setup
+## Running the project
 
-### Backend
+### Prerequisites
+
+- Python 3.12+ (backend) and Node.js 20+ (frontend)
+- Docker (only for Qdrant, or for the full docker-compose stack)
+- A GitHub App (for sign-in and repository import — see
+  `docs/github-app-setup.md`); with a development GitHub App configured,
+  importing via the FlowLens App or uploading a ZIP both work
+- A Mistral API key (only for the Ask FlowLens assistant; everything else
+  works without it)
+
+### 1. Backend
 
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env  # fill in values
-alembic upgrade head  # apply schema migrations to the configured database
+cp .env.example .env        # then fill in the values (secrets stay server-side)
+alembic upgrade head        # apply schema migrations to the configured database
 uvicorn app.main:app --reload
 ```
 
-Health check: `GET http://localhost:8000/api/v1/health`
-
-Run tests:
+The API serves at `http://localhost:8000`. Verify it is up:
 
 ```bash
-pytest
+curl http://localhost:8000/api/v1/health   # {"status":"ok"}
 ```
 
-### Frontend
+Notes:
+
+- The SQLite database (`flowlens.db`) and the snapshot/report storage
+  (`./storage`) are created under `backend/` on first run.
+- Run `alembic upgrade head` after pulling new commits that add
+  migrations.
+- Sign-in uses GitHub OAuth, which requires GitHub App credentials in
+  `backend/.env` — see `docs/github-app-setup.md` to configure a
+  development GitHub App.
+
+### 2. Qdrant (only for Ask FlowLens)
+
+```bash
+docker compose up qdrant    # qdrant/qdrant v1.13.2 on http://localhost:6333
+```
+
+Data persists in the `qdrant_data` named volume. Any other Qdrant
+instance works too — point `QDRANT_URL` at it in `backend/.env`.
+
+### 3. Frontend
 
 ```bash
 cd frontend
@@ -71,21 +98,23 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Frontend runs at `http://localhost:3000`.
+The app runs at `http://localhost:3000`.
 
-### Docker Compose (optional baseline)
+### 4. First walkthrough
 
-```bash
-docker compose up
-```
-
-Brings up the backend, frontend, and Qdrant (vector store for Ask
-FlowLens, persisted in the `qdrant_data` named volume).
+1. Open `http://localhost:3000` and sign in with GitHub.
+2. Import a repository through the FlowLens GitHub App, or upload a ZIP
+   (`sample-project/` is a ready-made fixture — ZIP it and upload it from
+   the project workspace).
+3. Start an analysis from the workspace and wait for it to complete.
+4. Explore: Overview (statistics + module dependency diagram), Dependency
+   graph (module → class → function drill-down), Change review (diff,
+   coverage, impact reports), and Ask FlowLens (see below).
 
 ### Ask FlowLens (assistant) setup
 
-The assistant needs a Mistral API key and a Qdrant vector store. In
-`backend/.env`:
+The assistant needs a Mistral API key in `backend/.env` and the Qdrant
+instance from step 2 running:
 
 ```env
 MISTRAL_API_KEY=your_mistral_api_key
@@ -94,11 +123,32 @@ MISTRAL_EMBEDDING_MODEL=codestral-embed
 QDRANT_URL=http://localhost:6333
 ```
 
-Start Qdrant locally with `docker compose up qdrant` (or point `QDRANT_URL`
-at any Qdrant instance). Indexing starts automatically after each
-analysis completes; it can also be started, retried, or forced from the
-"Ask FlowLens" project tab. Without a key the feature stays dormant and
-the rest of FlowLens is unaffected.
+Indexing starts automatically after each analysis completes; it can also
+be started, retried, or forced from the "Ask FlowLens" project tab.
+Answers stream with citations that open the source evidence viewer.
+Without a key the feature stays dormant and the rest of FlowLens is
+unaffected. Operating notes (reindexing, model changes, rebuilding the
+vector index): `docs/architecture.md`, "Ask FlowLens".
+
+### Tests
+
+```bash
+# Backend (hermetic: never reads your backend/.env)
+cd backend && source .venv/bin/activate && pytest
+
+# Frontend
+cd frontend && npm test
+```
+
+### Full stack via Docker Compose (optional)
+
+```bash
+docker compose up
+```
+
+Brings up the backend, frontend, and Qdrant together (backend settings
+come from the environment in `docker-compose.yml`; `QDRANT_URL` is
+overridden to `http://qdrant:6333` inside the compose network).
 
 ## Documentation
 
